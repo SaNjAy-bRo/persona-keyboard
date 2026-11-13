@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- keyboard body -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M30,42h48a6,6 0,0 1,6 6v20a6,6 0,0 1,-6 6h-48a6,6 0,0 1,-6 -6v-20a6,6 0,0 1,6 -6z" />
+    <!-- keys -->
+    <path android:fillColor="#FF5E35B1" android:pathData="M31,48h6v5h-6zM40,48h6v5h-6zM49,48h6v5h-6zM58,48h6v5h-6zM67,48h6v5h-6zM35,56h6v5h-6zM44,56h6v5h-6zM53,56h6v5h-6zM62,56h6v5h-6zM71,56h6v5h-6zM40,65h28v4h-28z" />
+    <!-- AI sparkle -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M76,24l2.6,6.4l6.4,2.6l-6.4,2.6l-2.6,6.4l-2.6,-6.4l-6.4,-2.6l6.4,-2.6z" />
+</vector>
