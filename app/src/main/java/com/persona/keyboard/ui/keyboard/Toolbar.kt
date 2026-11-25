@@ -143,7 +143,7 @@ fun KeyboardToolbar(
                     Spacer(Modifier.weight(1f))
                     ToolIcons(state, engine, theme, settings, ime, compact = true)
                 }
-                BarMode.SUGGESTIONS -> SuggestionStrip(state, engine, theme)
+                BarMode.SUGGESTIONS -> SuggestionStrip(state, engine, theme, ime)
                 BarMode.CLIP -> Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     val clip = freshClip
                     Chip(theme, Icons.Outlined.ContentPaste, clip?.text?.replace('\n', ' ').orEmpty(), maxWidth = 190.dp) {
@@ -191,38 +191,43 @@ private fun SwipeDeleteChip(count: Int, theme: KeyboardTheme) {
 }
 
 @Composable
-private fun SuggestionStrip(state: KeyboardState, engine: KeyboardEngine, theme: KeyboardTheme) {
+private fun SuggestionStrip(state: KeyboardState, engine: KeyboardEngine, theme: KeyboardTheme, ime: PersonaIME) {
     val s = state.suggestions
     val words = s.words
+    val fixing = state.correctionTarget != null
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         AiButton(theme, small = true) { engine.openAi() }
-        Row(Modifier.weight(1f).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).fillMaxHeight().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             for (i in 0 until 3) {
                 val w = words.getOrNull(i)
                 val isCorrection = w != null && w == s.autocorrect
-                val isTypedLiteral = i == 0 && s.autocorrect != null
+                // While typing, the left slot keeps exactly what was typed, shown in quotes.
+                val isTypedLiteral = i == 0 && s.autocorrect != null && !fixing
+                val emphasised = isCorrection || (i == 1 && s.autocorrect == null)
                 Box(
-                    Modifier.weight(if (i == 1) 1.25f else 1f).fillMaxHeight()
-                        .clip(RoundedCornerShape(10.dp))
-                        .then(if (w != null) Modifier.clickable { engine.pickSuggestion(w) } else Modifier),
+                    Modifier.weight(if (i == 1) 1.3f else 1f).fillMaxHeight()
+                        .padding(horizontal = 2.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isCorrection) theme.accent.copy(alpha = 0.14f) else Color.Transparent)
+                        .then(if (w != null) Modifier.clickable { ime.feedback.tick(); engine.pickSuggestion(w) } else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (w != null) Text(
                         if (isTypedLiteral) "“$w”" else w,
-                        color = if (isCorrection) theme.accent else theme.text,
-                        fontWeight = if (isCorrection || (i == 1 && s.autocorrect == null)) FontWeight.SemiBold else FontWeight.Normal,
-                        fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 4.dp),
+                        color = if (isCorrection) theme.accent else if (isTypedLiteral) theme.subText else theme.text,
+                        fontWeight = if (emphasised) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp),
                     )
                 }
-                if (i < 2) Box(Modifier.width(1.dp).height(20.dp).background(theme.divider))
+                if (i < 2) Box(Modifier.width(1.dp).height(22.dp).background(theme.divider))
             }
         }
         state.emojiSuggestions.forEach { e ->
             Box(
-                Modifier.size(40.dp).clip(CircleShape).clickable { engine.insertEmoji(e, fromSuggestion = true) },
+                Modifier.size(42.dp).clip(CircleShape).clickable { engine.insertEmoji(e, fromSuggestion = true) },
                 contentAlignment = Alignment.Center,
-            ) { Text(e, fontSize = 22.sp) }
+            ) { Text(e, fontSize = 23.sp) }
         }
         Spacer(Modifier.width(4.dp))
     }
@@ -233,15 +238,15 @@ private fun AiButton(theme: KeyboardTheme, small: Boolean = false, onClick: () -
     Row(
         Modifier
             .padding(start = 6.dp, end = 4.dp)
-            .height(34.dp)
+            .height(36.dp)
             .clip(CircleShape)
             .background(Brush.horizontalGradient(listOf(theme.accent, theme.accent.copy(alpha = 0.7f))))
             .clickable(onClick = onClick)
             .padding(horizontal = if (small) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.AutoAwesome, "AI", tint = theme.accentText, modifier = Modifier.size(18.dp))
-        if (!small) Text("AI", color = theme.accentText, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(start = 5.dp))
+        Icon(Icons.Outlined.AutoAwesome, "AI", tint = theme.accentText, modifier = Modifier.size(19.dp))
+        if (!small) Text("AI", color = theme.accentText, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(start = 5.dp))
     }
 }
 
@@ -263,13 +268,13 @@ private fun RowScope.ToolIcons(
 }
 
 @Composable
-fun ToolIcon(theme: KeyboardTheme, icon: ImageVector, label: String, active: Boolean = false, size: Dp = 40.dp, onClick: () -> Unit) {
+fun ToolIcon(theme: KeyboardTheme, icon: ImageVector, label: String, active: Boolean = false, size: Dp = 42.dp, onClick: () -> Unit) {
     Box(
         Modifier.size(size).clip(CircleShape)
             .background(if (active) theme.accent.copy(alpha = 0.2f) else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, tint = if (active) theme.accent else theme.subText, modifier = Modifier.size(22.dp)) }
+    ) { Icon(icon, label, tint = if (active) theme.accent else theme.subText, modifier = Modifier.size(23.dp)) }
 }
 
 @Composable
@@ -288,14 +293,14 @@ fun Chip(
     }
     val fg = if (accent || selected) theme.accentText else theme.text
     Row(
-        Modifier.padding(horizontal = 4.dp).widthIn(max = maxWidth).height(34.dp).clip(CircleShape).background(bg)
+        Modifier.padding(horizontal = 4.dp).widthIn(max = maxWidth).height(36.dp).clip(CircleShape).background(bg)
             .clickable(onClick = onClick).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         icon?.let { Icon(it, null, tint = fg, modifier = Modifier.size(16.dp).padding(end = 0.dp)) }
         Text(
-            text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            text, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = if (icon != null) 6.dp else 0.dp),
         )
     }

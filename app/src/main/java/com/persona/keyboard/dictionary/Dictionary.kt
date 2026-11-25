@@ -40,6 +40,7 @@ class Dictionary(
         private set
 
     private val learned = ConcurrentHashMap<String, Int>()          // user words -> times used
+    private val forms = ConcurrentHashMap<String, String>()         // user word -> how they capitalise it ("Rohan", "OnePlus")
     private val used = ConcurrentHashMap<String, Int>()             // dictionary words -> times used
     private val bigrams = ConcurrentHashMap<String, ConcurrentHashMap<String, Int>>()
     private val userFile get() = File(dataDir(), "user_words.tsv")
@@ -99,7 +100,8 @@ class Dictionary(
         runCatching {
             if (userFile.exists()) userFile.forEachLine { line ->
                 val p = line.split('\t')
-                if (p.size == 2) learned[p[0]] = p[1].toIntOrNull() ?: 1
+                if (p.size >= 2) learned[p[0]] = p[1].toIntOrNull() ?: 1
+                if (p.size == 3 && p[2].lowercase() == p[0]) forms[p[0]] = p[2]
             }
             if (usageFile.exists()) usageFile.forEachLine { line ->
                 val p = line.split('\t')
@@ -114,7 +116,9 @@ class Dictionary(
 
     fun save() {
         runCatching {
-            userFile.writeText(learned.entries.joinToString("\n") { "${it.key}\t${it.value}" })
+            userFile.writeText(learned.entries.joinToString("\n") { e ->
+                forms[e.key]?.let { "${e.key}\t${e.value}\t$it" } ?: "${e.key}\t${e.value}"
+            })
             usageFile.writeText(used.entries.sortedByDescending { it.value }.take(MAX_USAGE).joinToString("\n") { "${it.key}\t${it.value}" })
             bigramFile.writeText(buildString {
                 bigrams.forEach { (a, m) -> m.forEach { (b, c) -> append(a).append('\t').append(b).append('\t').append(c).append('\n') } }
@@ -130,14 +134,22 @@ class Dictionary(
         return index.containsKey(lw) || ChatWords.isCasual(lw) || (learned[lw] ?: 0) >= LEARN_THRESHOLD
     }
 
-    fun onWordCommitted(word: String, previous: String?) {
-        val lw = word.lowercase().trim('\'')
+    /**
+     * Counts a finished word. [midSentence] is true when the word didn't start a sentence, so its capital letter
+     * (if any) was chosen by the user: that is how names are remembered as "Rohan" rather than "rohan".
+     */
+    fun onWordCommitted(word: String, previous: String?, midSentence: Boolean = previous != null) {
+        val clean = word.trim('\'', '’')
+        val lw = clean.lowercase()
         if (lw.isEmpty() || !lw.any { it.isLetter() }) return
         // New words are learned after two uses; words already known are counted so favourites rank first.
         if (index.containsKey(lw)) {
             used.merge(lw, 1, Int::plus)
             if (used.size > MAX_USAGE * 2) used.entries.sortedBy { it.value }.take(MAX_USAGE).forEach { used.remove(it.key) }
-        } else learned.merge(lw, 1, Int::plus)
+        } else {
+            learned.merge(lw, 1, Int::plus)
+            if (midSentence) rememberForm(clean)
+        }
         previous?.lowercase()?.let { prev ->
             if (prev.isNotEmpty()) {
                 val m = bigrams.getOrPut(prev) { ConcurrentHashMap() }
@@ -147,14 +159,26 @@ class Dictionary(
         }
     }
 
-    /** The user undid an autocorrection, so they meant this word. */
-    fun addWord(word: String) {
+    private fun rememberForm(word: String) {
         val lw = word.lowercase()
-        learned[lw] = maxOf(learned[lw] ?: 0, LEARN_THRESHOLD)
+        when {
+            word == lw -> forms.remove(lw)
+            word.length > 1 && word.all { !it.isLetter() || it.isUpperCase() } && word.length > 5 -> Unit // shouting, not a name
+            else -> forms[lw] = word
+        }
     }
 
-    fun removeLearned(word: String) { learned.remove(word); bigrams.remove(word) }
-    fun clearLearned() { learned.clear(); used.clear(); bigrams.clear(); save() }
+    /** The user undid an autocorrection or picked their own spelling, so they meant this word. */
+    fun addWord(word: String, midSentence: Boolean = false) {
+        val clean = word.trim('\'', '’')
+        val lw = clean.lowercase()
+        if (lw.isEmpty()) return
+        if (!index.containsKey(lw)) learned[lw] = maxOf(learned[lw] ?: 0, LEARN_THRESHOLD)
+        if (midSentence) rememberForm(clean)
+    }
+
+    fun removeLearned(word: String) { learned.remove(word); forms.remove(word); bigrams.remove(word) }
+    fun clearLearned() { learned.clear(); forms.clear(); used.clear(); bigrams.clear(); save() }
     fun learnedWords(): List<Pair<String, Int>> =
         learned.entries.filter { it.value >= LEARN_THRESHOLD }.map { it.key to it.value }.sortedByDescending { it.second }
 
@@ -165,11 +189,15 @@ class Dictionary(
         return m.entries.sortedByDescending { it.value }.take(3).map { display(it.key) }
     }
 
-    private fun display(word: String): String = index[word]?.let { shown[it] } ?: word
+    private fun display(word: String): String = forms[word] ?: index[word]?.let { shown[it] } ?: word
 
     private fun usageBoost(word: String): Float = used[word]?.let { (0.7f * ln(1f + it)).coerceAtMost(2.5f) } ?: 0f
 
-    fun suggest(typed: String, allowAutocorrect: Boolean): Suggestions {
+    /**
+     * Suggestions for the word being typed. [capitalisedOnPurpose] is true when the user pressed Shift themselves
+     * in the middle of a sentence: an unknown word typed that way is almost always a name, so it is left alone.
+     */
+    fun suggest(typed: String, allowAutocorrect: Boolean, capitalisedOnPurpose: Boolean = false): Suggestions {
         if (!isLoaded || typed.isEmpty()) return Suggestions.EMPTY
         val lower = typed.lowercase()
         val key = lower.replace("'", "").replace("’", "")
@@ -179,7 +207,8 @@ class Dictionary(
         val userKnown = (learned[lower] ?: 0) >= LEARN_THRESHOLD
         // Things people type on purpose: slang, Hinglish, "sooo", "iPhone", "b4", words they taught the keyboard.
         val deliberate = userKnown || ChatWords.isCasual(lower) || typed.any { it.isDigit() } ||
-            isMixedCase(typed) || isStretched(key)
+            isMixedCase(typed) || isStretched(key) ||
+            (capitalisedOnPurpose && exactIdx == null && typed.length > 1 && typed[0].isUpperCase())
         val typedKnown = exactIdx != null || deliberate
         val completions = HashMap<String, Float>()
         val corrections = HashMap<String, Float>()
@@ -257,6 +286,8 @@ class Dictionary(
             !allowAutocorrect -> null
             lower == "i" || (exactWord != null && exactWord.startsWith("i'")) -> applyCase(typed, exactWord ?: "i")
             lower in MANUAL -> applyCase(typed, MANUAL.getValue(lower))
+            // A name the user always capitalises: "rohan" -> "Rohan".
+            userKnown && typed == lower && forms[lower] != null -> forms[lower]
             deliberate -> null
             // "dont" -> "don't"
             exactWord != null && exactWord != lower -> applyCase(typed, exactWord)
@@ -282,7 +313,7 @@ class Dictionary(
         }.takeIf { it != typed }
 
         val typedDisplay = when {
-            exactWord == null -> typed
+            exactWord == null -> if (typed == lower) forms[lower] ?: typed else typed
             properForm != null && typed == lower -> typed
             else -> applyCase(typed, exactWord)
         }
@@ -318,7 +349,7 @@ class Dictionary(
     }
 
     private fun cased(typed: String, word: String): String {
-        val proper = index[word]?.let { shown[it] }
+        val proper = forms[word] ?: index[word]?.let { shown[it] }
         return if (proper != null && !(typed.length > 1 && typed.all { !it.isLetter() || it.isUpperCase() })) proper
         else applyCase(typed, word)
     }

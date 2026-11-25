@@ -27,6 +27,8 @@ class KeyboardState {
     var multiLine by mutableStateOf(false)
 
     var suggestions by mutableStateOf(Suggestions.EMPTY)
+    /** Set while the strip shows corrections for a word the user selected or tapped into, rather than one being typed. */
+    var correctionTarget by mutableStateOf<String?>(null)
     var emojiSuggestions by mutableStateOf<List<String>>(emptyList())
     var composing by mutableStateOf("")
 
@@ -54,4 +56,6 @@ class KeyboardState {
     var aiNeedsKey by mutableStateOf(false)
     var aiSource by mutableStateOf("")
     var aiContext by mutableStateOf<String?>(null)
+    /** The AI is working on the selected text only; using a result replaces just that selection. */
+    var aiOnSelection by mutableStateOf(false)
 }

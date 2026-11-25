@@ -252,7 +252,7 @@ fun PanelBottomBar(
     onTab: (BottomTab) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 6.dp),
+        Modifier.fillMaxWidth().height(Dimens.toolbar).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

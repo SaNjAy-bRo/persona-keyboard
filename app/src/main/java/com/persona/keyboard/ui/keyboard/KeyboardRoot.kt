@@ -70,8 +70,10 @@ import java.io.File
 enum class SearchTarget { EMOJI, MEDIA }
 
 object Dimens {
-    val toolbar = 46.dp
-    val baseRow = 54.dp
+    // Sized after the most-used keyboards: a 48 dp bar and ~51 dp tall keys (58 dp rows minus the gap),
+    // comfortably above the 48 dp minimum touch target.
+    val toolbar = 48.dp
+    val baseRow = 58.dp
 }
 
 fun keysHeight(s: KeyboardSettings): Dp = Dimens.baseRow * s.heightScale * (if (s.numberRow) 5 else 4) * (if (s.numberRow) 0.92f else 1f)

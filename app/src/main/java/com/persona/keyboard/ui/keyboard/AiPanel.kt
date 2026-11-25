@@ -86,7 +86,7 @@ fun AiPanel(
                 }
             }
             ToolIcon(theme, Icons.Outlined.Refresh, "Regenerate") {
-                state.aiSource = engine.currentFieldText().trim().ifEmpty { state.aiSource }
+                if (!state.aiOnSelection) state.aiSource = engine.currentFieldText().trim().ifEmpty { state.aiSource }
                 engine.runAi()
             }
         }
@@ -95,6 +95,7 @@ fun AiPanel(
         val sourceLine = when {
             state.aiMode == AiMode.REPLY -> "↩ Replying to: " + (state.aiContext ?: "copy a message first") +
                 (if (state.aiSource.isNotBlank()) "   ·  idea: ${state.aiSource}" else "")
+            state.aiOnSelection -> "✂️ Selected text: " + state.aiSource
             else -> "✏️ " + state.aiSource.ifBlank { "(text box is empty)" }
         }
         Text(
@@ -127,7 +128,11 @@ fun AiPanel(
                 }
                 else -> LazyColumn(contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(state.aiResults, key = { i, r -> "$i${r.text.hashCode()}" }) { i, r ->
-                        ResultCard(theme, r, i, onUse = { engine.applyAiResult(r.text) }, onCopy = {
+                        ResultCard(theme, r, i, useLabel = when {
+                            state.aiMode == AiMode.ASK -> "Insert"
+                            state.aiOnSelection -> "Replace selection"
+                            else -> "Use this"
+                        }, showInsert = state.aiMode != AiMode.ASK, onUse = { engine.applyAiResult(r.text) }, onCopy = {
                             PersonaApp.instance.clipboard.copy(r.text)
                         }, onInsert = { engine.applyAiResult(r.text, replace = false) })
                     }
@@ -138,25 +143,53 @@ fun AiPanel(
 }
 
 @Composable
-private fun ResultCard(theme: KeyboardTheme, result: AiResult, index: Int, onUse: () -> Unit, onCopy: () -> Unit, onInsert: () -> Unit) {
+private fun ResultCard(
+    theme: KeyboardTheme,
+    result: AiResult,
+    index: Int,
+    useLabel: String,
+    showInsert: Boolean,
+    onUse: () -> Unit,
+    onCopy: () -> Unit,
+    onInsert: () -> Unit,
+) {
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(index * 70L); visible = true }
     AnimatedVisibility(visible, enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 3 }) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(theme.key).clickable(onClick = onUse)
-                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 12.dp),
+                .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${result.emoji}  ${result.label}", color = theme.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Box(
+                    Modifier.size(26.dp).clip(CircleShape).background(theme.accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) { Text(result.emoji, fontSize = 13.sp) }
                 Text(
-                    "Insert", color = theme.subText, fontSize = 12.sp,
-                    modifier = Modifier.clip(CircleShape).clickable(onClick = onInsert).padding(horizontal = 8.dp, vertical = 6.dp),
+                    result.label, color = theme.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp),
                 )
-                Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onCopy), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.ContentCopy, "Copy", tint = theme.subText, modifier = Modifier.size(16.dp))
+                Box(Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onCopy), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.ContentCopy, "Copy", tint = theme.subText, modifier = Modifier.size(17.dp))
                 }
             }
-            Text(result.text, color = theme.text, fontSize = 15.sp, lineHeight = 20.sp, modifier = Modifier.padding(end = 10.dp))
+            Text(
+                result.text, color = theme.text, fontSize = 15.5.sp, lineHeight = 22.sp,
+                modifier = Modifier.padding(top = 6.dp, end = 4.dp),
+            )
+            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    useLabel, color = theme.accentText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(CircleShape).background(theme.accent).clickable(onClick = onUse)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                if (showInsert) Text(
+                    "Insert at cursor", color = theme.text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(start = 8.dp).clip(CircleShape).background(theme.panel).clickable(onClick = onInsert)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
         }
     }
 }

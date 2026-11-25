@@ -143,7 +143,7 @@ class Feedback(context: Context) {
 
     fun keyPress(sound: Sound = Sound.STANDARD) {
         val s = settings.value
-        if (s.vibration > 0) vibrate(s.vibration)
+        if (s.vibration > 0) vibrate(s.vibration, light = false)
         if (s.sound > 0) {
             val fx = when (sound) {
                 Sound.STANDARD -> AudioManager.FX_KEYPRESS_STANDARD
@@ -155,16 +155,38 @@ class Feedback(context: Context) {
         }
     }
 
+    /** Fainter tick for sliding between keys, popups and the space-bar cursor. */
     fun tick() {
         val s = settings.value.vibration
-        if (s > 0) vibrate((s * 0.6f).toInt().coerceAtLeast(1))
+        if (s > 0) vibrate(s, light = true)
     }
 
-    private fun vibrate(strength: Int) {
+    /**
+     * A short, crisp tap rather than a buzz. Phones with a modern haptic motor (Android 11+) play the system's
+     * "click" primitive scaled to the chosen strength; older ones get a predefined tick/click or a very short pulse.
+     */
+    private val hasPrimitives = Build.VERSION.SDK_INT >= 30 && runCatching {
+        vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK, VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
+    }.getOrDefault(false)
+
+    private fun vibrate(strength: Int, light: Boolean) {
         if (!vibrator.hasVibrator()) return
-        val duration = (6 + strength / 6).toLong()
-        val amplitude = if (vibrator.hasAmplitudeControl()) (strength * 2.55f).toInt().coerceIn(1, 255)
-        else VibrationEffect.DEFAULT_AMPLITUDE
-        runCatching { vibrator.vibrate(VibrationEffect.createOneShot(duration, amplitude)) }
+        val level = (strength / 100f).coerceIn(0.05f, 1f)
+        val effect = when {
+            hasPrimitives && Build.VERSION.SDK_INT >= 30 -> VibrationEffect.startComposition()
+                .addPrimitive(
+                    if (light) VibrationEffect.Composition.PRIMITIVE_LOW_TICK else VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    if (light) (level * 0.8f).coerceAtLeast(0.05f) else level,
+                )
+                .compose()
+            Build.VERSION.SDK_INT >= 29 && (light || strength <= 50) -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+            Build.VERSION.SDK_INT >= 29 -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+            else -> {
+                val duration = (if (light) 4 else 6) + strength / 20
+                val amplitude = if (vibrator.hasAmplitudeControl()) (level * 255).toInt().coerceIn(1, 255) else VibrationEffect.DEFAULT_AMPLITUDE
+                VibrationEffect.createOneShot(duration.toLong(), amplitude)
+            }
+        }
+        runCatching { vibrator.vibrate(effect) }
     }
 }

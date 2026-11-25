@@ -452,6 +452,7 @@ fun LayoutScreen() {
 @Composable
 fun TypingScreen() {
     val s = settingsState()
+    val context = LocalContext.current
     ScrollColumn {
         SectionTitle("Corrections")
         SettingsCard {
@@ -477,7 +478,11 @@ fun TypingScreen() {
         }
         SectionTitle("Feel")
         SettingsCard {
-            SettingSlider("Vibration", s.vibration.toFloat(), 0f..100f, label = { if (it < 1) "Off" else "${it.toInt()}%" }) { v -> store.update { it.copy(vibration = v.toInt()) } }
+            val haptics = remember(context) { com.persona.keyboard.ime.Feedback(context) }
+            SettingSlider(
+                "Haptic feedback", s.vibration.toFloat(), 0f..100f,
+                label = { when { it < 1 -> "Off"; it <= 30 -> "Light"; it <= 65 -> "Medium"; else -> "Strong" } },
+            ) { v -> store.update { it.copy(vibration = v.toInt()) }; haptics.keyPress() }
             Divider()
             SettingSlider("Key sound", s.sound.toFloat(), 0f..100f, label = { if (it < 1) "Off" else "${it.toInt()}%" }) { v -> store.update { it.copy(sound = v.toInt()) } }
         }

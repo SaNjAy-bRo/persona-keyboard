@@ -115,4 +115,20 @@ class DictionaryTest {
         }
         assertTrue("it's" in dict.suggest("its", true).words)
     }
+
+    @Test fun namesAreRememberedWithTheirCapitals() {
+        // A new name typed mid-sentence twice is learned with its capital and offered that way.
+        dict.onWordCommitted("Zorvikan", "with", midSentence = true)
+        dict.onWordCommitted("Zorvikan", "and", midSentence = true)
+        assertTrue(dict.isKnown("zorvikan"))
+        assertEquals("Zorvikan", corrected("zorvikan"))
+        assertTrue(dict.suggest("zorvi", allowAutocorrect = true).words.contains("Zorvikan"))
+    }
+
+    @Test fun capitalisedOnPurposeIsLeftAlone() {
+        // Shift pressed by the user on an unknown word in mid-sentence: a name, not a typo.
+        assertNull(dict.suggest("Kavrish", allowAutocorrect = true, capitalisedOnPurpose = true).autocorrect)
+        // A real typo at the start of a sentence is still fixed.
+        assertEquals("This", dict.suggest("Thsi", allowAutocorrect = true).autocorrect)
+    }
 }

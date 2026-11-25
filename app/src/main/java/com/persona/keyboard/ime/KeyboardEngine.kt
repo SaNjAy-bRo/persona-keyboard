@@ -47,6 +47,12 @@ class KeyboardEngine(
     private var aiJob: Job? = null
 
     private var lastAutocorrect: Triple<String, String, String>? = null // typed, corrected, separator
+    private var lastCommitMidSentence = false
+    /** The word being composed was capitalised with Shift by the user (likely a name), not by auto-caps. */
+    private var composingManualCap = false
+    /** A word picked up again at the cursor; it is only autocorrected if the user changes it. */
+    private var resumedWord: String? = null
+    private var targetJob: Job? = null
     private var autoSpace = false
     private var lastSpaceTime = 0L
     private var lastOwnEdit = 0L
@@ -127,9 +133,13 @@ class KeyboardEngine(
             autoSpace = false
             updateShift()
         }
+        if (composing.isEmpty()) scheduleCorrectionsAtCursor()
     }
 
-    private fun markEdit() { lastOwnEdit = SystemClock.uptimeMillis() }
+    private fun markEdit() {
+        lastOwnEdit = SystemClock.uptimeMillis()
+        clearCorrectionTarget()
+    }
 
     // ---------- typing ----------
 
@@ -142,7 +152,11 @@ class KeyboardEngine(
         when {
             rawKeys && ch != null -> ime.sendKeyChar(ch)
             ch != null && isWordChar(ch) && composingEnabled && (settings.suggestions || settings.autocorrect) -> {
-                if (composing.isEmpty()) resetAutocorrectMemory()
+                if (composing.isEmpty()) {
+                    resetAutocorrectMemory()
+                    clearCorrectionTarget()
+                    composingManualCap = (state.shift == ShiftState.ON || state.shift == ShiftState.LOCKED) && ch.isLetter()
+                }
                 composing.append(ch)
                 ic.setComposingText(composing, 1)
                 state.composing = composing.toString()
@@ -204,7 +218,7 @@ class KeyboardEngine(
             lastSpaceTime = now
         }
         autoSpace = false
-        if (state.layer == Layer.SYMBOLS || state.layer == Layer.SYMBOLS2) state.layer = Layer.LETTERS
+        // The numbers/symbols layer stays until the user taps ABC, so "12 34" or "5 x 3" can be typed in one go.
         if (state.shift == ShiftState.ON || state.shift == ShiftState.AUTO) state.shift = ShiftState.OFF
         updateShift()
         showPredictions()
@@ -261,7 +275,7 @@ class KeyboardEngine(
                     ic.setComposingText(composing, 1)
                     ic.endBatchEdit()
                     state.composing = typed
-                    dictionary.addWord(typed)
+                    dictionary.addWord(typed, midSentence = lastCommitMidSentence)
                     lastAutocorrect = null
                     updateSuggestions()
                     return
@@ -415,12 +429,13 @@ class KeyboardEngine(
 
     fun pickSuggestion(word: String) {
         val ic = ic ?: return
+        if (state.correctionTarget != null && composing.isEmpty()) { replaceTarget(word); return }
         markEdit()
         ic.beginBatchEdit()
         if (composing.isNotEmpty()) {
             val typed = composing.toString()
             ic.commitText(word, 1)
-            if (word.equals(typed, ignoreCase = true)) dictionary.addWord(typed)
+            if (word == typed) dictionary.addWord(typed, midSentence = previousWord != null)
             if (learningEnabled && settings.learnWords) dictionary.onWordCommitted(word, previousWord)
             resetComposing()
         } else {
@@ -484,20 +499,24 @@ class KeyboardEngine(
         val ic = ic ?: return
         if (composing.isEmpty()) return
         val typed = composing.toString()
-        val corrected = if (applyAutocorrect) {
+        val corrected = if (applyAutocorrect && typed != resumedWord) {
             // Suggestions are computed in the background; if they're for an older prefix, compute now (~3 ms).
-            val s = state.suggestions.takeIf { it.typed == typed } ?: dictionary.suggest(typed, true)
+            val s = state.suggestions.takeIf { it.typed == typed } ?: dictionary.suggest(typed, true, composingManualCap)
             s.autocorrect
         } else null
         val word = corrected ?: typed
         ic.commitText(word, 1)
         lastAutocorrect = if (corrected != null && corrected != typed) Triple(typed, corrected, separator) else null
-        if (learningEnabled && settings.learnWords) dictionary.onWordCommitted(word, previousWord)
+        lastCommitMidSentence = previousWord != null || composingManualCap
+        // A word picked up again and left as it was has already been counted.
+        if (learningEnabled && settings.learnWords && typed != resumedWord) dictionary.onWordCommitted(word, previousWord, lastCommitMidSentence)
         previousWord = word
         resetComposing()
     }
 
     private fun resetComposing() {
+        composingManualCap = false
+        resumedWord = null
         composing.clear()
         state.composing = ""
         suggestJob?.cancel()
@@ -513,9 +532,10 @@ class KeyboardEngine(
         if (typed.isEmpty()) { state.suggestions = Suggestions.EMPTY; return }
         val allowCorrection = settings.autocorrect && state.field == FieldKind.TEXT
         val showEmoji = settings.emojiSuggestions
+        val manualCap = composingManualCap
         suggestJob = scope.launch {
             val (result, emoji) = withContext(Dispatchers.Default) {
-                dictionary.suggest(typed, allowCorrection) to
+                dictionary.suggest(typed, allowCorrection, manualCap) to
                     (if (showEmoji) app.emoji.forWord(typed) else emptyList())
             }
             if (composing.toString() == typed) {
@@ -547,8 +567,91 @@ class KeyboardEngine(
         val cursor = cursorPosition(ic)
         ic.setComposingRegion(cursor - word.length, cursor)
         composing.clear().append(word)
+        resumedWord = word
         state.composing = word
         updateSuggestions()
+    }
+
+    // ---------- correcting an existing word ----------
+
+    /**
+     * When the user selects a single word, or taps into the middle of one, show corrections for it.
+     * Tapping a suggestion then replaces that word in place. Debounced, because dragging a selection
+     * handle fires many updates.
+     */
+    private fun scheduleCorrectionsAtCursor() {
+        targetJob?.cancel()
+        if (!composingEnabled || !settings.suggestions || state.swipeDeleteActive) { clearCorrectionTarget(); return }
+        targetJob = scope.launch {
+            delay(140)
+            val ic = ic ?: return@launch
+            val word: String
+            if (selStart != selEnd) {
+                word = ic.getSelectedText(0)?.toString()?.trim('\'', '’').orEmpty()
+                if (!isSingleWord(word)) { clearCorrectionTarget(); return@launch }
+            } else {
+                val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
+                val after = ic.getTextAfterCursor(48, 0)?.toString().orEmpty()
+                val head = before.takeLastWhile(::isWordChar)
+                val tail = after.takeWhile(::isWordChar)
+                if (tail.isEmpty()) {
+                    // At the end of a word: pick it up as the composing word so typing continues it.
+                    clearCorrectionTarget()
+                    if (head.isNotEmpty()) restartComposingAtCursor()
+                    return@launch
+                }
+                word = head + tail
+                if (head.isEmpty() || !isSingleWord(word)) { clearCorrectionTarget(); return@launch }
+            }
+            val result = withContext(Dispatchers.Default) { dictionary.suggest(word, true) }
+            val candidates = (listOfNotNull(result.autocorrect) + result.words)
+                .filter { it != word }
+                .distinct().take(3)
+            if (candidates.isEmpty() || composing.isNotEmpty()) { clearCorrectionTarget(); return@launch }
+            state.correctionTarget = word
+            // Best candidate in the centre, like the typing strip.
+            state.suggestions = Suggestions(
+                listOfNotNull(candidates.getOrNull(1), candidates[0], candidates.getOrNull(2)),
+                autocorrect = candidates[0].takeIf { result.autocorrect != null || !dictionary.isKnown(word) },
+                typed = word,
+            )
+            state.emojiSuggestions = emptyList()
+        }
+    }
+
+    private fun isSingleWord(w: String) = w.length in 1..40 && w.all(::isWordChar) && w[0].isLetter()
+
+    private fun clearCorrectionTarget() {
+        targetJob?.cancel()
+        if (state.correctionTarget != null) {
+            state.correctionTarget = null
+            if (composing.isEmpty()) state.suggestions = Suggestions.EMPTY
+        }
+    }
+
+    /** Replaces the selected (or tapped) word with [word], keeping the rest of the text untouched. */
+    private fun replaceTarget(word: String) {
+        val ic = ic ?: return
+        val target = state.correctionTarget ?: return
+        markEdit()
+        ic.beginBatchEdit()
+        val selected = ic.getSelectedText(0)?.toString()
+        if (!selected.isNullOrEmpty() && selected.trim('\'', '’') == target) {
+            ic.commitText(word, 1)
+        } else {
+            val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty().takeLastWhile(::isWordChar)
+            val after = ic.getTextAfterCursor(48, 0)?.toString().orEmpty().takeWhile(::isWordChar)
+            if (before + after == target) {
+                ic.deleteSurroundingText(before.length, after.length)
+                ic.commitText(word, 1)
+            }
+        }
+        ic.endBatchEdit()
+        if (learningEnabled && settings.learnWords) dictionary.onWordCommitted(word, null, midSentence = false)
+        state.correctionTarget = null
+        state.suggestions = Suggestions.EMPTY
+        lastAutocorrect = null
+        updateShift()
     }
 
     // ---------- shift ----------
@@ -580,7 +683,10 @@ class KeyboardEngine(
 
     fun openAi(mode: AiMode? = null) {
         commitComposing(false)
-        val text = currentFieldText().trim()
+        clearCorrectionTarget()
+        val selected = if (selStart != selEnd) ic?.getSelectedText(0)?.toString()?.trim().orEmpty() else ""
+        state.aiOnSelection = selected.isNotEmpty()
+        val text = selected.ifEmpty { currentFieldText().trim() }
         val clip = app.clipboard.latestText()?.trim()
         state.aiSource = text
         state.aiContext = clip
@@ -620,6 +726,7 @@ class KeyboardEngine(
                     AiRequest(
                         mode, text, state.aiContext, s.activePersonas, s.translateLanguage,
                         app = targetAppName(), fieldHint = editorInfo?.hintText?.toString()?.take(60),
+                        partial = state.aiOnSelection,
                     ),
                     s.aiCreativity,
                 )
@@ -653,7 +760,11 @@ class KeyboardEngine(
         ic.beginBatchEdit()
         ic.finishComposingText()
         resetComposing()
-        if (replace) {
+        val selected = ic.getSelectedText(0)
+        if (replace && state.aiOnSelection && !selected.isNullOrEmpty()) {
+            // Only the selected part was rewritten, so only that part is replaced.
+            ic.commitText(text, 1)
+        } else if (replace) {
             val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
             if (extracted?.text != null) {
                 ic.setSelection(0, extracted.text.length)
@@ -670,6 +781,7 @@ class KeyboardEngine(
         ic.endBatchEdit()
         state.panel = Panel.KEYBOARD
         state.aiSource = text
+        state.aiOnSelection = false
         updateShift()
     }
 

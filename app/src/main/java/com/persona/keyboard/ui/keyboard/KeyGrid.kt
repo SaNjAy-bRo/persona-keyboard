@@ -126,7 +126,7 @@ fun KeyGrid(
     feedback: Feedback?,
     modifier: Modifier = Modifier,
     /** How far above the grid previews may draw (the toolbar sits there). */
-    overflowTop: Dp = 46.dp,
+    overflowTop: Dp = 48.dp,
     onAction: (KeyAction) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -193,7 +193,7 @@ fun KeyGrid(
         if (settings.keyPopup && previewIndex != null && popup.value == null) {
             val g = geometry.getOrNull(previewIndex)
             if (g != null && g.key.type == KeyType.CHAR) {
-                val w = maxOf(g.rect.width * 1.2f, with(density) { 44.dp.toPx() })
+                val w = maxOf(g.rect.width * 1.25f, with(density) { 48.dp.toPx() })
                 var top = g.rect.top + g.rect.height * 0.25f - g.rect.height * 1.15f
                 top = maxOf(top, -overflowPx)
                 val bottom = g.rect.top + g.rect.height * 0.25f
@@ -207,7 +207,7 @@ fun KeyGrid(
                         .background(theme.popup, RoundedCornerShape(settings.keyCornerDp.dp + 2.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(label, color = theme.text, fontSize = 28.sp * settings.keyTextScale, fontWeight = FontWeight.Medium)
+                    Text(label, color = theme.text, fontSize = 32.sp * settings.keyTextScale, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -244,7 +244,7 @@ fun KeyGrid(
                         Text(
                             if (upper && option.length == 1) option.uppercase() else option,
                             color = if (selected) theme.accentText else theme.text,
-                            fontSize = if (option.length > 2) 14.sp else 22.sp,
+                            fontSize = if (option.length > 2) 15.sp else 24.sp,
                         )
                     }
                 }
@@ -387,7 +387,7 @@ private class TouchController(
         val w = perRow * cell.width
         val h = rows * cell.height
         val left = (g.rect.center.x - cell.width / 2).coerceIn(0f, maxOf(0f, widthPx - w))
-        val top = maxOf(g.rect.top + dp(6f) - h, -dp(46f))
+        val top = maxOf(g.rect.top + dp(6f) - h, -dp(48f))
         popup.value = PopupState(t.index, options, Rect(left, top, left + w, top + h), perRow, cell)
         preview.value = null
         t.mode = Mode.POPUP
@@ -586,20 +586,20 @@ private fun KeyCap(
                     val label = displayLabel(key, shift, Layer.LETTERS)
                     Text(
                         label, color = textColor,
-                        fontSize = (if (label.length == 1) 21.sp else 15.sp) * textScale,
+                        fontSize = (if (label.length == 1) 23.5.sp else 16.sp) * textScale,
                         fontWeight = if (label.length == 1 && label[0].isDigit()) FontWeight.Medium else labelWeight,
                     )
                     if (settings.showKeyHints && key.hint != null) {
                         Text(
-                            key.hint, color = theme.subText, fontSize = 9.5.sp * textScale,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 4.dp),
+                            key.hint, color = theme.subText, fontSize = 10.sp * textScale,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 5.dp),
                         )
                     }
                 }
                 KeyType.SPACE -> Text(
                     if (cursorMode) "◀   ▶" else if (key.label == "␣") "␣" else "English",
                     color = if (cursorMode) theme.accent else theme.subText,
-                    fontSize = 12.sp * textScale,
+                    fontSize = 13.sp * textScale,
                 )
                 KeyType.SHIFT -> ShiftIcon(shift, textColor)
                 KeyType.DELETE -> {
@@ -609,15 +609,15 @@ private fun KeyCap(
                     }
                     Icon(
                         Icons.AutoMirrored.Outlined.Backspace, "Delete", tint = textColor,
-                        modifier = Modifier.size(22.dp).graphicsLayer {
+                        modifier = Modifier.size(24.dp).graphicsLayer {
                             translationX = -shake.value * 3.dp.toPx()
                             scaleX = 1f - shake.value * 0.1f; scaleY = scaleX
                         },
                     )
                 }
-                KeyType.ENTER -> Icon(enterIcon(enterAction, multiLine), "Enter", tint = textColor, modifier = Modifier.size(22.dp))
-                KeyType.EMOJI -> Icon(Icons.Outlined.EmojiEmotions, "Emoji", tint = textColor, modifier = Modifier.size(22.dp))
-                else -> Text(key.label, color = textColor, fontSize = 14.sp * textScale, fontWeight = if (settings.boldLabels) FontWeight.SemiBold else FontWeight.Medium)
+                KeyType.ENTER -> Icon(enterIcon(enterAction, multiLine), "Enter", tint = textColor, modifier = Modifier.size(24.dp))
+                KeyType.EMOJI -> Icon(Icons.Outlined.EmojiEmotions, "Emoji", tint = textColor, modifier = Modifier.size(24.dp))
+                else -> Text(key.label, color = textColor, fontSize = 15.sp * textScale, fontWeight = if (settings.boldLabels) FontWeight.SemiBold else FontWeight.Medium)
             }
         }
     }
@@ -635,7 +635,7 @@ private fun enterIcon(action: Int, multiLine: Boolean): ImageVector = when {
 
 @Composable
 private fun ShiftIcon(state: ShiftState, color: Color) {
-    Canvas(Modifier.size(22.dp)) {
+    Canvas(Modifier.size(24.dp)) {
         val w = size.width
         val h = size.height
         val bottom = if (state == ShiftState.LOCKED) h * 0.72f else h * 0.86f
