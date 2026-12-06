@@ -131,4 +131,30 @@ class DictionaryTest {
         // A real typo at the start of a sentence is still fixed.
         assertEquals("This", dict.suggest("Thsi", allowAutocorrect = true).autocorrect)
     }
+
+    @Test fun aCapitalisedNameIsLearnedOnFirstUse() {
+        dict.onWordCommitted("Tanvisha", "with", midSentence = true)
+        assertTrue(dict.isKnown("tanvisha"))
+        assertEquals("Tanvisha", corrected("tanvisha"))
+    }
+
+    @Test fun contactNamesAreImportedButCommonWordsStayWords() {
+        val added = dict.importNames(listOf("Prathik Venkatesh", "Rose Miller"))
+        assertTrue(added >= 2)
+        assertTrue(dict.isLearned("prathik"))
+        assertTrue(!dict.isLearned("rose")) // an ordinary English word, not turned into a name
+    }
+
+    @Test fun learnedWordsSurviveASaveAndReload() {
+        val dir = Files.createTempDirectory("dict2").toFile()
+        val a = Dictionary({ File("src/main/assets/words_en.tsv").inputStream() }, { dir })
+        a.load()
+        a.addUserWord("Zuvara")
+        a.save()
+        val b = Dictionary({ File("src/main/assets/words_en.tsv").inputStream() }, { dir })
+        b.load()
+        val w = b.learnedWords().first { it.word == "zuvara" }
+        assertEquals("Zuvara", w.display)
+        assertEquals(0, w.daysAgo)
+    }
 }

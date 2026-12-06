@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.persona.keyboard.ui.keyboard
 
 import androidx.compose.animation.AnimatedContent
@@ -12,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -209,7 +212,11 @@ private fun SuggestionStrip(state: KeyboardState, engine: KeyboardEngine, theme:
                         .padding(horizontal = 2.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (isCorrection) theme.accent.copy(alpha = 0.14f) else Color.Transparent)
-                        .then(if (w != null) Modifier.clickable { ime.feedback.tick(); engine.pickSuggestion(w) } else Modifier),
+                        .then(
+                            if (w != null) Modifier.combinedClickable(
+                                onLongClick = { ime.feedback.tick(); engine.forgetSuggestion(w) },
+                            ) { ime.feedback.tick(); engine.pickSuggestion(w) } else Modifier
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (w != null) Text(

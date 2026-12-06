@@ -98,6 +98,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import com.persona.keyboard.ui.keyboard.KeyGrid
 import com.persona.keyboard.ui.keyboard.keysHeight
 import kotlinx.coroutines.Dispatchers
+import androidx.compose.material.icons.outlined.Person
+import com.persona.keyboard.dictionary.Dictionary
+import androidx.compose.material.icons.outlined.Keyboard
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -443,6 +446,15 @@ fun LayoutScreen() {
         SectionTitle("One-handed mode")
         Segmented(listOf(OneHandMode.OFF to "Off", OneHandMode.LEFT to "Left", OneHandMode.RIGHT to "Right"), s.oneHand) { v ->
             store.update { it.copy(oneHand = v) }
+        }
+        SectionTitle("Switch-keyboard button")
+        val context = LocalContext.current
+        SettingsCard {
+            SettingRow(
+                "Remove the ⌨ button under the keyboard",
+                "Android adds it whenever more than one keyboard is turned on. Turn off the keyboards you don't use and it disappears.",
+                Icons.Outlined.Keyboard,
+            ) { context.startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         }
     }
 }
@@ -798,26 +810,129 @@ fun ClipboardScreen() {
 @Composable
 fun DictionaryScreen() {
     val dict = PersonaApp.instance.dictionary
-    val words = remember { mutableStateListOf<Pair<String, Int>>().apply { addAll(dict.learnedWords()) } }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var words by remember { mutableStateOf(dict.learnedWords()) }
+    fun refresh() { words = dict.learnedWords(); scope.launch(Dispatchers.IO) { dict.save() } }
+    var query by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<Dictionary.LearnedWord?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    fun importContacts() {
+        scope.launch {
+            val names = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.query(
+                        android.provider.ContactsContract.Contacts.CONTENT_URI,
+                        arrayOf(android.provider.ContactsContract.Contacts.DISPLAY_NAME_PRIMARY), null, null, null,
+                    )?.use { c -> buildList { while (c.moveToNext()) c.getString(0)?.let(::add) } }.orEmpty()
+                }.getOrDefault(emptyList())
+            }
+            val added = withContext(Dispatchers.Default) { dict.importNames(names) }
+            message = if (names.isEmpty()) "No contacts found" else "Added $added new names from ${names.size} contacts"
+            refresh()
+        }
+    }
+    val askContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) importContacts() else message = "Contacts permission was not given"
+    }
+
+    val shown = remember(words, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) words else words.filter { it.word.contains(q) }
+    }
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${words.size} learned words", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            if (words.isNotEmpty()) TextButton({ dict.clearLearned(); words.clear() }) { Text("Clear all") }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                query, { query = it }, Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(14.dp),
+                placeholder = { Text("Search or add a word") },
+                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+            )
+            val canAdd = query.isNotBlank() && words.none { it.word == query.trim().lowercase() }
+            IconButton(
+                onClick = {
+                    if (dict.addUserWord(query)) { message = "Added “${query.trim()}”"; query = ""; refresh() }
+                    else message = "Use letters only, up to 40"
+                },
+                enabled = canAdd, modifier = Modifier.padding(start = 6.dp),
+            ) { Icon(Icons.Outlined.Add, "Add word") }
+        }
+        SettingsCard {
+            SettingRow(
+                "Learn names from contacts", "Adds first and last names so they're never autocorrected", Icons.Outlined.Person,
+            ) {
+                if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) importContacts() else askContacts.launch(android.Manifest.permission.READ_CONTACTS)
+            }
+        }
+        message?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+        }
+        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${words.size} remembered words", style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+            )
+            if (words.isNotEmpty()) TextButton({ confirmClear = true }) { Text("Clear all") }
         }
         if (words.isEmpty()) Text(
-            "Words you type that aren't in the dictionary are learned after you use them twice, or right away when you undo an autocorrection.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp),
+            "Names are remembered the first time you type them with a capital letter. Other new words are " +
+                "remembered after two uses, or straight away when you undo an autocorrection or tap the word in quotes. " +
+                "Long-press a suggestion on the keyboard to forget it.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
         )
         LazyColumn(Modifier.fillMaxSize()) {
-            items(words, key = { it.first }) { (w, c) ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(w, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Text("used $c×", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    IconButton({ dict.removeLearned(w); dict.save(); words.remove(w to c) }) { Icon(Icons.Outlined.Close, "Forget") }
+            items(shown, key = { it.word }) { w ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { editing = w }.padding(start = 20.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(w.display, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "used ${w.uses}× · " + when (w.daysAgo) { 0 -> "today"; 1 -> "yesterday"; else -> "${w.daysAgo} days ago" },
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton({ dict.removeLearned(w.word); refresh() }) { Icon(Icons.Outlined.Close, "Forget ${w.display}") }
                 }
             }
         }
     }
+
+    editing?.let { w ->
+        var form by remember(w) { mutableStateOf(w.display) }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("How it's written") },
+            text = {
+                Column {
+                    Text("Change capital letters, e.g. rohan → Rohan.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(form, { form = it }, singleLine = true, modifier = Modifier.padding(top = 10.dp))
+                    if (form.trim().lowercase() != w.word) Text(
+                        "Only the capital letters can change here. To store a different spelling, add it as a new word.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton({ dict.setForm(w.word, form.trim()); editing = null; refresh() }, enabled = form.trim().lowercase() == w.word) { Text("Save") }
+            },
+            dismissButton = { TextButton({ editing = null }) { Text("Cancel") } },
+        )
+    }
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text("Forget all ${words.size} words?") },
+        text = { Text("Names and words Persona has learned from you will be removed. This can't be undone.") },
+        confirmButton = { TextButton({ dict.clearLearned(); confirmClear = false; refresh() }) { Text("Forget all") } },
+        dismissButton = { TextButton({ confirmClear = false }) { Text("Cancel") } },
+    )
 }
 
 // ---------------- about ----------------

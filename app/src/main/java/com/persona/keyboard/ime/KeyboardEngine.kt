@@ -53,6 +53,8 @@ class KeyboardEngine(
     /** A word picked up again at the cursor; it is only autocorrected if the user changes it. */
     private var resumedWord: String? = null
     private var targetJob: Job? = null
+    private var saveJob: Job? = null
+    private var toastJob: Job? = null
     private var autoSpace = false
     private var lastSpaceTime = 0L
     private var lastOwnEdit = 0L
@@ -110,6 +112,16 @@ class KeyboardEngine(
         state.suggestions = Suggestions.EMPTY
         state.emojiSuggestions = emptyList()
         updateShift()
+    }
+
+    /** The keyboard just appeared: start clean, whatever state it was left in last time. */
+    fun onKeyboardShown() {
+        state.session++
+        if (state.swipeDeleteActive) { state.swipeDeleteActive = false; state.swipeDeleteCount = 0 }
+        state.toast = null
+        state.menuEditing = false
+        state.editSelecting = false
+        if (state.panel == Panel.MENU || state.panel == Panel.EDIT) state.panel = Panel.KEYBOARD
     }
 
     fun onFinishInput() {
@@ -276,6 +288,7 @@ class KeyboardEngine(
                     ic.endBatchEdit()
                     state.composing = typed
                     dictionary.addWord(typed, midSentence = lastCommitMidSentence)
+                    scheduleSave()
                     lastAutocorrect = null
                     updateSuggestions()
                     return
@@ -435,12 +448,17 @@ class KeyboardEngine(
         if (composing.isNotEmpty()) {
             val typed = composing.toString()
             ic.commitText(word, 1)
-            if (word == typed) dictionary.addWord(typed, midSentence = previousWord != null)
-            if (learningEnabled && settings.learnWords) dictionary.onWordCommitted(word, previousWord)
+            if (word == typed) {
+                val wasKnown = dictionary.isKnown(typed)
+                dictionary.addWord(typed, midSentence = previousWord != null)
+                scheduleSave()
+                if (!wasKnown && learningEnabled) showToast("Added “$typed” to your dictionary")
+            }
+            if (learningEnabled && settings.learnWords) learn(word, previousWord)
             resetComposing()
         } else {
             ic.commitText(word, 1)
-            if (learningEnabled && settings.learnWords) dictionary.onWordCommitted(word, previousWord)
+            if (learningEnabled && settings.learnWords) learn(word, previousWord)
         }
         ic.commitText(" ", 1)
         ic.endBatchEdit()
@@ -509,7 +527,7 @@ class KeyboardEngine(
         lastAutocorrect = if (corrected != null && corrected != typed) Triple(typed, corrected, separator) else null
         lastCommitMidSentence = previousWord != null || composingManualCap
         // A word picked up again and left as it was has already been counted.
-        if (learningEnabled && settings.learnWords && typed != resumedWord) dictionary.onWordCommitted(word, previousWord, lastCommitMidSentence)
+        if (learningEnabled && settings.learnWords && typed != resumedWord) learn(word, previousWord, lastCommitMidSentence)
         previousWord = word
         resetComposing()
     }
@@ -619,6 +637,32 @@ class KeyboardEngine(
         }
     }
 
+    /** Counts a finished word and saves what was learned a few seconds later, so nothing is lost if Android closes the app. */
+    private fun learn(word: String, previous: String?, midSentence: Boolean = previous != null) {
+        dictionary.onWordCommitted(word, previous, midSentence)
+        scheduleSave()
+    }
+
+    private fun scheduleSave() {
+        saveJob?.cancel()
+        saveJob = scope.launch { delay(4000); withContext(Dispatchers.IO) { dictionary.save() } }
+    }
+
+    private fun showToast(text: String, ms: Long = 1600) {
+        toastJob?.cancel()
+        state.toast = text
+        toastJob = scope.launch { delay(ms); state.toast = null }
+    }
+
+    /** Long-press on a suggestion: forget it if the keyboard learned it from the user. */
+    fun forgetSuggestion(word: String) {
+        if (!dictionary.isLearned(word)) { showToast("“$word” is a dictionary word"); return }
+        dictionary.removeLearned(word)
+        scheduleSave()
+        showToast("Forgot “$word”")
+        if (composing.isNotEmpty()) updateSuggestions() else state.suggestions = Suggestions.EMPTY
+    }
+
     private fun isSingleWord(w: String) = w.length in 1..40 && w.all(::isWordChar) && w[0].isLetter()
 
     private fun clearCorrectionTarget() {
@@ -647,7 +691,7 @@ class KeyboardEngine(
             }
         }
         ic.endBatchEdit()
-        if (learningEnabled && settings.learnWords) dictionary.onWordCommitted(word, null, midSentence = false)
+        if (learningEnabled && settings.learnWords) learn(word, null, midSentence = false)
         state.correctionTarget = null
         state.suggestions = Suggestions.EMPTY
         lastAutocorrect = null

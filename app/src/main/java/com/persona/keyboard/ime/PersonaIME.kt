@@ -9,6 +9,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.View
+import androidx.core.view.WindowInsetsCompat
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.platform.ComposeView
@@ -31,6 +32,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class PersonaIME : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
     private val lifecycleRegistry = LifecycleRegistry(this)
@@ -54,13 +57,16 @@ class PersonaIME : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         PersonaApp.instance.clipboard.startListening()
     }
 
+    private var inputView: View? = null
+    private var installJob: kotlinx.coroutines.Job? = null
+
     override fun onCreateInputView(): View {
         window.window?.decorView?.let { decor ->
             decor.setViewTreeLifecycleOwner(this)
             decor.setViewTreeViewModelStoreOwner(this)
             decor.setViewTreeSavedStateRegistryOwner(this)
         }
-        return ComposeView(this).apply {
+        return ComposeView(this).also { inputView = it }.apply {
             setViewTreeLifecycleOwner(this@PersonaIME)
             setViewTreeViewModelStoreOwner(this@PersonaIME)
             setViewTreeSavedStateRegistryOwner(this@PersonaIME)
@@ -77,16 +83,23 @@ class PersonaIME : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        engine.onKeyboardShown()
         engine.updateShift()
+        installJob?.cancel()
         com.persona.keyboard.update.Updater.keyboardVisible = true
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-        // A downloaded update waits until the keyboard is closed, so typing is never interrupted.
+        // A downloaded update waits until the keyboard has been closed for a while: installing restarts the keyboard,
+        // and doing it the moment it hides would leave it unusable if the user opens another text box straight away.
         com.persona.keyboard.update.Updater.keyboardVisible = false
-        if (PersonaApp.instance.settings.value.autoUpdate) com.persona.keyboard.update.Updater.install(this, manual = false)
+        installJob?.cancel()
+        if (PersonaApp.instance.settings.value.autoUpdate) installJob = scope.launch {
+            delay(2 * 60 * 1000L)
+            if (!com.persona.keyboard.update.Updater.keyboardVisible) com.persona.keyboard.update.Updater.install(this@PersonaIME, manual = false)
+        }
     }
 
     override fun onFinishInput() {
@@ -99,6 +112,28 @@ class PersonaIME : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         engine.onUpdateSelection(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+    }
+
+    override fun onComputeInsets(outInsets: Insets) {
+        super.onComputeInsets(outInsets)
+        updateSystemOverlap()
+    }
+
+    /**
+     * On Android 15+ the keyboard window reaches under the system's navigation strip, where Android draws its own
+     * "hide" and "switch keyboard" buttons. Measure how much of our view that strip covers so the keys stay above it.
+     */
+    private fun updateSystemOverlap() {
+        val view = inputView ?: return
+        val decor = window.window?.decorView ?: return
+        val raw = decor.rootWindowInsets ?: return
+        val nav = WindowInsetsCompat.toWindowInsetsCompat(raw, decor)
+            .getInsets(WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.tappableElement()).bottom
+        val decorLoc = IntArray(2).also(decor::getLocationOnScreen)
+        val viewLoc = IntArray(2).also(view::getLocationOnScreen)
+        val gapBelowView = (decorLoc[1] + decor.height) - (viewLoc[1] + view.height)
+        val overlap = (nav - gapBelowView).coerceAtLeast(0)
+        if (overlap != state.systemBottomInset) state.systemBottomInset = overlap
     }
 
     /** The keyboard never takes over the screen in landscape. */

@@ -90,7 +90,6 @@ import kotlin.math.sqrt
 sealed interface KeyAction {
     data class Text(val text: String) : KeyAction
     data object Space : KeyAction
-    data object SpaceLongPress : KeyAction
     data object Enter : KeyAction
     data object Shift : KeyAction
     data object ShiftLock : KeyAction
@@ -124,6 +123,8 @@ fun KeyGrid(
     deletePulse: Int,
     translucentKeys: Boolean,
     feedback: Feedback?,
+    /** Changes each time the keyboard is shown; drops any touch left over from the previous time. */
+    session: Int = 0,
     modifier: Modifier = Modifier,
     /** How far above the grid previews may draw (the toolbar sits there). */
     overflowTop: Dp = 48.dp,
@@ -145,7 +146,7 @@ fun KeyGrid(
         val cursorMode = remember { mutableStateOf(false) }
         val overflowPx = with(density) { overflowTop.toPx() }
 
-        val controller = remember(geometry) {
+        val controller = remember(geometry, session) {
             TouchController(
                 geometry = geometry, scope = scope, density = density.density, widthPx = widthPx,
                 pressed = pressed, preview = preview, popup = popup, cursorMode = cursorMode,
@@ -359,10 +360,6 @@ private class TouchController(
                 emit(if (now - lastShiftTap < 320) KeyAction.ShiftLock else KeyAction.Shift)
                 lastShiftTap = now
                 t.consumed = true
-            }
-            KeyType.SPACE -> t.job = scope.launch {
-                delay(550)
-                if (t.mode == Mode.NORMAL) { t.mode = Mode.DONE; feedback?.tick(); emit(KeyAction.SpaceLongPress) }
             }
             else -> Unit
         }
@@ -584,15 +581,18 @@ private fun KeyCap(
             when (key.type) {
                 KeyType.CHAR -> {
                     val label = displayLabel(key, shift, Layer.LETTERS)
+                    val hint = key.hint.takeIf { settings.showKeyHints }
                     Text(
                         label, color = textColor,
-                        fontSize = (if (label.length == 1) 23.5.sp else 16.sp) * textScale,
+                        fontSize = (if (label.length == 1) 23.sp else 16.sp) * textScale,
                         fontWeight = if (label.length == 1 && label[0].isDigit()) FontWeight.Medium else labelWeight,
+                        // Nudge the letter down so the corner hint never touches it.
+                        modifier = if (hint != null) Modifier.padding(top = 5.dp) else Modifier,
                     )
-                    if (settings.showKeyHints && key.hint != null) {
+                    if (hint != null) {
                         Text(
-                            key.hint, color = theme.subText, fontSize = 10.sp * textScale,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 5.dp),
+                            hint, color = theme.subText, fontSize = 9.sp * textScale, lineHeight = 10.sp,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 4.dp),
                         )
                     }
                 }

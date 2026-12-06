@@ -5,6 +5,7 @@ import java.io.File
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -41,6 +42,7 @@ class Dictionary(
 
     private val learned = ConcurrentHashMap<String, Int>()          // user words -> times used
     private val forms = ConcurrentHashMap<String, String>()         // user word -> how they capitalise it ("Rohan", "OnePlus")
+    private val lastUsed = ConcurrentHashMap<String, Int>()         // user word -> day it was last typed
     private val used = ConcurrentHashMap<String, Int>()             // dictionary words -> times used
     private val bigrams = ConcurrentHashMap<String, ConcurrentHashMap<String, Int>>()
     private val userFile get() = File(dataDir(), "user_words.tsv")
@@ -99,9 +101,13 @@ class Dictionary(
     private fun loadUserData() {
         runCatching {
             if (userFile.exists()) userFile.forEachLine { line ->
+                // word <TAB> count [<TAB> Capitalised form] [<TAB> day last used]
                 val p = line.split('\t')
-                if (p.size >= 2) learned[p[0]] = p[1].toIntOrNull() ?: 1
-                if (p.size == 3 && p[2].lowercase() == p[0]) forms[p[0]] = p[2]
+                if (p.size >= 2 && p[0].isNotEmpty()) {
+                    learned[p[0]] = p[1].toIntOrNull() ?: 1
+                    p.getOrNull(2)?.takeIf { it.isNotEmpty() && it.lowercase() == p[0] }?.let { forms[p[0]] = it }
+                    lastUsed[p[0]] = p.getOrNull(3)?.toIntOrNull() ?: today()
+                }
             }
             if (usageFile.exists()) usageFile.forEachLine { line ->
                 val p = line.split('\t')
@@ -116,8 +122,9 @@ class Dictionary(
 
     fun save() {
         runCatching {
+            prune()
             userFile.writeText(learned.entries.joinToString("\n") { e ->
-                forms[e.key]?.let { "${e.key}\t${e.value}\t$it" } ?: "${e.key}\t${e.value}"
+                "${e.key}\t${e.value}\t${forms[e.key].orEmpty()}\t${lastUsed[e.key] ?: today()}"
             })
             usageFile.writeText(used.entries.sortedByDescending { it.value }.take(MAX_USAGE).joinToString("\n") { "${it.key}\t${it.value}" })
             bigramFile.writeText(buildString {
@@ -148,7 +155,14 @@ class Dictionary(
             if (used.size > MAX_USAGE * 2) used.entries.sortedBy { it.value }.take(MAX_USAGE).forEach { used.remove(it.key) }
         } else {
             learned.merge(lw, 1, Int::plus)
-            if (midSentence) rememberForm(clean)
+            lastUsed[lw] = today()
+            if (midSentence) {
+                rememberForm(clean)
+                // A capitalised word in mid-sentence is a name: remember it from the first use.
+                if (clean.length >= 2 && clean[0].isUpperCase() && clean.drop(1).any { it.isLowerCase() }) {
+                    learned[lw] = maxOf(learned[lw] ?: 0, LEARN_THRESHOLD)
+                }
+            }
         }
         previous?.lowercase()?.let { prev ->
             if (prev.isNotEmpty()) {
@@ -173,14 +187,81 @@ class Dictionary(
         val clean = word.trim('\'', '’')
         val lw = clean.lowercase()
         if (lw.isEmpty()) return
-        if (!index.containsKey(lw)) learned[lw] = maxOf(learned[lw] ?: 0, LEARN_THRESHOLD)
+        if (!index.containsKey(lw)) {
+            learned[lw] = maxOf(learned[lw] ?: 0, LEARN_THRESHOLD)
+            lastUsed[lw] = today()
+        }
         if (midSentence) rememberForm(clean)
     }
 
-    fun removeLearned(word: String) { learned.remove(word); forms.remove(word); bigrams.remove(word) }
-    fun clearLearned() { learned.clear(); forms.clear(); used.clear(); bigrams.clear(); save() }
-    fun learnedWords(): List<Pair<String, Int>> =
-        learned.entries.filter { it.value >= LEARN_THRESHOLD }.map { it.key to it.value }.sortedByDescending { it.second }
+    /** Adds a word typed in the Personal dictionary screen, keeping its capitals ("Rohan", "iPhone"). */
+    fun addUserWord(word: String): Boolean {
+        val clean = word.trim().trim('\'', '’')
+        val lw = clean.lowercase()
+        if (lw.isEmpty() || lw.length > 40 || !lw.all { it.isLetterOrDigit() || it == '\'' || it == '-' }) return false
+        learned[lw] = maxOf(learned[lw] ?: 0, LEARN_THRESHOLD)
+        lastUsed[lw] = today()
+        if (clean != lw) forms[lw] = clean else forms.remove(lw)
+        return true
+    }
+
+    /** Changes how a remembered word is written ("rohan" -> "Rohan"). */
+    fun setForm(word: String, form: String) {
+        val lw = word.lowercase()
+        if (form.lowercase() != lw) return
+        if (form == lw) forms.remove(lw) else forms[lw] = form
+    }
+
+    /** Remembers first and last names from the user's contacts. Returns how many new names were added. */
+    fun importNames(names: Collection<String>): Int {
+        var added = 0
+        names.flatMap { it.split(Regex("[\\s,.()]+")) }.forEach { part ->
+            val name = part.trim('\'', '’', '-')
+            val lw = name.lowercase()
+            if (name.length < 2 || name.length > 30 || !name.all { it.isLetter() || it == '\'' || it == '-' }) return@forEach
+            if (index.containsKey(lw) && shown[index.getValue(lw)] == null) return@forEach // an ordinary word like "Rose" stays a word
+            if ((learned[lw] ?: 0) < LEARN_THRESHOLD) added++
+            learned[lw] = maxOf(learned[lw] ?: 0, LEARN_THRESHOLD)
+            lastUsed.putIfAbsent(lw, today())
+            if (name != lw && name[0].isUpperCase()) forms.putIfAbsent(lw, name)
+        }
+        return added
+    }
+
+    fun isLearned(word: String): Boolean = (learned[word.lowercase()] ?: 0) >= LEARN_THRESHOLD
+
+    fun removeLearned(word: String) {
+        val lw = word.lowercase()
+        learned.remove(lw); forms.remove(lw); lastUsed.remove(lw); bigrams.remove(lw)
+    }
+    fun clearLearned() { learned.clear(); forms.clear(); lastUsed.clear(); used.clear(); bigrams.clear(); save() }
+
+    data class LearnedWord(val word: String, val display: String, val uses: Int, val daysAgo: Int)
+
+    fun learnedWords(): List<LearnedWord> {
+        val now = today()
+        return learned.entries.filter { it.value >= LEARN_THRESHOLD }
+            .map { LearnedWord(it.key, forms[it.key] ?: it.key, it.value, now - (lastUsed[it.key] ?: now)) }
+            .sortedByDescending { strength(it.word) }
+    }
+
+    /** Uses, halved for every [HALF_LIFE_DAYS] without use, so old one-off words fade while favourites stay. */
+    private fun strength(word: String): Float {
+        val c = learned[word] ?: return 0f
+        val age = (today() - (lastUsed[word] ?: today())).coerceAtLeast(0)
+        return c * 0.5.pow(age / HALF_LIFE_DAYS).toFloat()
+    }
+
+    /** Keeps the personal dictionary to the [MAX_LEARNED] strongest words; one-off typos fade out first. */
+    private fun prune() {
+        val now = today()
+        learned.entries.filter { it.value < LEARN_THRESHOLD && now - (lastUsed[it.key] ?: now) > 30 }
+            .forEach { removeLearned(it.key) }
+        if (learned.size <= MAX_LEARNED) return
+        learned.keys.sortedBy(::strength).take(learned.size - MAX_LEARNED).forEach(::removeLearned)
+    }
+
+    private fun today(): Int = (System.currentTimeMillis() / 86_400_000L).toInt()
 
     // ---------- lookup ----------
 
@@ -228,7 +309,7 @@ class Dictionary(
         }
         learned.forEach { (w, c) ->
             if (c >= LEARN_THRESHOLD && w.length > lower.length && w.startsWith(lower)) {
-                completions.merge(w, 9f + ln(c.toFloat()) - 0.6f * (w.length - lower.length), ::maxOf)
+                completions.merge(w, 9f + ln(1f + strength(w)) - 0.6f * (w.length - lower.length), ::maxOf)
             }
         }
         used.forEach { (w, c) ->
@@ -275,7 +356,7 @@ class Dictionary(
         learned.forEach { (w, c) ->
             if (c >= LEARN_THRESHOLD && w != lower && kotlin.math.abs(w.length - key.length) <= 2) {
                 val d = distance(key, w, maxDist)
-                if (d <= maxDist) offer(w, 10f + ln(c.toFloat()) - d * 4.2f, d)
+                if (d <= maxDist) offer(w, 9.5f + ln(1f + strength(w)) - d * 4.2f, d)
             }
         }
 
@@ -417,6 +498,8 @@ class Dictionary(
 
     companion object {
         private const val LEARN_THRESHOLD = 2
+        private const val MAX_LEARNED = 5000
+        private const val HALF_LIFE_DAYS = 90.0
         private const val MAX_USAGE = 3000
         private const val MIN_CANDIDATE = 4.5f   // ln(count): rarer words are never offered as corrections
         private const val RARE_WORD = 8f

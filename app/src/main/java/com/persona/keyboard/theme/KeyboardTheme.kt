@@ -79,7 +79,7 @@ data class KeyboardTheme(
         const val CUSTOM = "custom"
 
         val palettes = listOf(
-            Palette("graphite", "Graphite", 225f, 0.10f, 217f, 0.88f),
+            Palette("graphite", "Graphite", 225f, 0.10f, 217f, 0.70f),
             Palette("indigo", "Indigo", 240f, 0.32f, 248f, 0.82f),
             Palette("ocean", "Ocean", 205f, 0.42f, 196f, 0.88f),
             Palette("mint", "Mint", 168f, 0.30f, 166f, 0.66f),

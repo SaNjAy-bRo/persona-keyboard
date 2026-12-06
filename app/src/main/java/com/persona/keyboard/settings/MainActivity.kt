@@ -102,13 +102,9 @@ class MainActivity : ComponentActivity() {
         startScreen = screenFrom(intent)
     }
 
-    private fun screenFrom(intent: Intent?): Screen = when (intent?.getStringExtra(EXTRA_SCREEN)) {
-        "ai" -> Screen.AI
-        "media" -> Screen.MEDIA
-        "stickers" -> Screen.STICKERS
-        "appearance" -> Screen.APPEARANCE
-        "updates" -> Screen.UPDATES
-        else -> Screen.HOME
+    private fun screenFrom(intent: Intent?): Screen {
+        val name = intent?.getStringExtra(EXTRA_SCREEN) ?: return Screen.HOME
+        return Screen.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: Screen.HOME
     }
 
     override fun onResume() { super.onResume(); isResumed = true }
@@ -221,16 +217,16 @@ private fun HomeScreen(open: (Screen) -> Unit) {
         // Hero
         Box(
             Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)))
+                .background(MaterialTheme.colorScheme.primaryContainer)
                 .padding(22.dp),
         ) {
             Column {
-                Text("Persona Keyboard", color = MaterialTheme.colorScheme.onPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Text("Your AI keyboard", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f), fontSize = 15.sp)
+                Text("Persona Keyboard", color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("Your AI keyboard", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(10.dp))
                 Text(
                     "Smart autocorrect · every emoji · GIFs & stickers · 4 AI personalities for every reply",
-                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f), fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f), fontSize = 13.sp,
                 )
             }
         }
@@ -291,10 +287,13 @@ private fun SetupStep(n: Int, title: String, subtitle: String, done: Boolean, en
             if (done) Icon(Icons.Outlined.CheckCircle, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
             else Text("$n", fontWeight = FontWeight.Bold)
         }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Below the text rather than beside it, so a narrow or floating window never squeezes the words.
+            if (!done) Button(onClick = onClick, enabled = enabledStep, modifier = Modifier.padding(top = 8.dp)) {
+                Text(if (n == 1) "Enable" else "Switch")
+            }
         }
-        if (!done) Button(onClick = onClick, enabled = enabledStep) { Text(if (n == 1) "Enable" else "Switch") }
     }
 }

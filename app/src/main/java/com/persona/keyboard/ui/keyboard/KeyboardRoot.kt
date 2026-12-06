@@ -16,7 +16,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.union
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -93,6 +101,22 @@ fun KeyboardRoot(engine: KeyboardEngine, state: KeyboardState, ime: PersonaIME) 
     val keysH = keysHeight(settings)
     val totalH = Dimens.toolbar + keysH
 
+    // A new showing of the keyboard always starts on the normal keys, never inside a stale search box.
+    LaunchedEffect(state.session) { searchTarget = null }
+
+    // Colour the system's navigation strip under the keyboard to match it, with icons that stay readable.
+    val imeWindow = ime.window.window
+    SideEffect {
+        imeWindow?.let { w ->
+            @Suppress("DEPRECATION")
+            w.navigationBarColor = (theme.gradient?.last() ?: theme.background).toArgb()
+            WindowCompat.getInsetsController(w, w.decorView).isAppearanceLightNavigationBars = !theme.isDark
+        }
+    }
+    val density = LocalDensity.current
+    val composeBottom = WindowInsets.navigationBars.union(WindowInsets.tappableElement).getBottom(density)
+    val systemBottom = with(density) { maxOf(composeBottom, state.systemBottomInset).toDp() }
+
     fun dispatch(a: KeyAction) {
         if (searchTarget != null) {
             when (a) {
@@ -118,7 +142,6 @@ fun KeyboardRoot(engine: KeyboardEngine, state: KeyboardState, ime: PersonaIME) 
         when (a) {
             is KeyAction.Text -> engine.onText(a.text)
             KeyAction.Space -> engine.onSpace()
-            KeyAction.SpaceLongPress -> ime.showImePicker()
             KeyAction.Enter -> engine.onEnter()
             KeyAction.Shift -> engine.onShift()
             KeyAction.ShiftLock -> engine.onShiftLock()
@@ -150,7 +173,7 @@ fun KeyboardRoot(engine: KeyboardEngine, state: KeyboardState, ime: PersonaIME) 
                 )
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = settings.backgroundDim)))
             }
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = settings.bottomPaddingDp.dp)) {
+            Column(Modifier.fillMaxWidth().padding(bottom = systemBottom + settings.bottomPaddingDp.dp)) {
                 val target = searchTarget
                 if (target != null) {
                     SearchKeyboard(
@@ -229,7 +252,7 @@ private fun MainKeys(
             enterAction = state.enterAction, multiLine = state.multiLine, height = keysH,
             swipeDeleteActive = state.swipeDeleteActive, deletePulse = state.deletePulse,
             translucentKeys = settings.backgroundImage != null, feedback = ime.feedback,
-            modifier = m, onAction = onAction,
+            session = state.session, modifier = m, onAction = onAction,
         )
     }
     val oneHand = settings.oneHand

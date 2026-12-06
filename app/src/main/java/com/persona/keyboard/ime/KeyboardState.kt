@@ -47,6 +47,10 @@ class KeyboardState {
     /** ⋯ menu is in "choose toolbar items" mode. */
     var menuEditing by mutableStateOf(false)
     var toast by mutableStateOf<String?>(null)
+    /** Increments every time the keyboard is shown, so leftover touches and modes are dropped. */
+    var session by mutableIntStateOf(0)
+    /** Pixels of the keyboard covered by the system's navigation strip (hide / switch-keyboard buttons). */
+    var systemBottomInset by mutableIntStateOf(0)
 
     // AI panel
     var aiMode by mutableStateOf(AiMode.REWRITE)
