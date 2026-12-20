@@ -51,6 +51,9 @@ data class KeyboardSettings(
     val showEmojiKey: Boolean = true,
     val bottomPaddingDp: Int = 4,
     val sidePaddingDp: Int = 3,
+    /** Landscape has its own height and bottom gap: screen height is scarce there and the app must stay visible. */
+    val landscapeHeightScale: Float = 1f,
+    val landscapeBottomPaddingDp: Int = 0,
     val toolbarTools: List<ToolId> = listOf(ToolId.EMOJI, ToolId.GIF, ToolId.CLIPBOARD, ToolId.EDIT, ToolId.THEME_MODE),
 
     // Typing
@@ -105,6 +108,7 @@ data class KeyboardSettings(
         put("layoutId", layoutId); put("numberRow", numberRow); put("splitLandscape", splitLandscape)
         put("heightScale", heightScale.toDouble()); put("oneHand", oneHand.name)
         put("showEmojiKey", showEmojiKey); put("bottomPaddingDp", bottomPaddingDp)
+        put("landscapeHeightScale", landscapeHeightScale.toDouble()); put("landscapeBottomPaddingDp", landscapeBottomPaddingDp)
         put("autocorrect", autocorrect); put("suggestions", suggestions)
         put("autoCapitalize", autoCapitalize); put("doubleSpacePeriod", doubleSpacePeriod)
         put("emojiSuggestions", emojiSuggestions); put("learnWords", learnWords)
@@ -168,6 +172,8 @@ data class KeyboardSettings(
                 oneHand = runCatching { OneHandMode.valueOf(s("oneHand", d.oneHand.name)) }.getOrDefault(d.oneHand),
                 showEmojiKey = b("showEmojiKey", d.showEmojiKey),
                 bottomPaddingDp = i("bottomPaddingDp", d.bottomPaddingDp),
+                landscapeHeightScale = f("landscapeHeightScale", d.landscapeHeightScale).coerceIn(0.85f, 1.25f),
+                landscapeBottomPaddingDp = i("landscapeBottomPaddingDp", d.landscapeBottomPaddingDp).coerceIn(0, 24),
                 autocorrect = b("autocorrect", d.autocorrect),
                 suggestions = b("suggestions", d.suggestions),
                 autoCapitalize = b("autoCapitalize", d.autoCapitalize),

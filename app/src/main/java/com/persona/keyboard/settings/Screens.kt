@@ -97,6 +97,7 @@ import com.persona.keyboard.theme.sizeScale
 import androidx.compose.foundation.layout.fillMaxHeight
 import com.persona.keyboard.ui.keyboard.KeyGrid
 import com.persona.keyboard.ui.keyboard.keysHeight
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.material.icons.outlined.Person
 import com.persona.keyboard.dictionary.Dictionary
@@ -414,16 +415,32 @@ fun LayoutScreen() {
             Divider()
             SettingSwitch("Emoji key", "Show 😀 next to the space bar", s.showEmojiKey) { v -> store.update { it.copy(showEmojiKey = v) } }
             Divider()
-            SettingSwitch("Split in landscape", "Letters part in two when the phone is sideways, one half per thumb", s.splitLandscape) { v ->
-                store.update { it.copy(splitLandscape = v) }
-            }
-            Divider()
             SettingSlider("Keyboard height", s.heightScale, 0.8f..1.4f, label = { "${(it * 100).toInt()}%" }) { v -> store.update { it.copy(heightScale = v) } }
             Divider()
             SettingSlider("Side padding", s.sidePaddingDp.toFloat(), 0f..16f, steps = 15, label = { "${it.toInt()} dp" }) { v -> store.update { it.copy(sidePaddingDp = v.toInt()) } }
             Divider()
             SettingSlider("Bottom padding", s.bottomPaddingDp.toFloat(), 0f..32f, steps = 15, label = { "${it.toInt()} dp" }) { v -> store.update { it.copy(bottomPaddingDp = v.toInt()) } }
         }
+        SectionTitle("Landscape")
+        SettingsCard {
+            SettingSwitch("Split keyboard", "Letters part in two when the phone is sideways, one half per thumb", s.splitLandscape) { v ->
+                store.update { it.copy(splitLandscape = v) }
+            }
+            Divider()
+            SettingSlider("Landscape height", s.landscapeHeightScale, 0.85f..1.25f, label = { "${(it * 100).roundToInt()}%" }) { v ->
+                store.update { it.copy(landscapeHeightScale = v) }
+            }
+            Divider()
+            SettingSlider("Landscape bottom padding", s.landscapeBottomPaddingDp.toFloat(), 0f..24f, steps = 11, label = { "${it.toInt()} dp" }) { v ->
+                store.update { it.copy(landscapeBottomPaddingDp = v.toInt()) }
+            }
+        }
+        Text(
+            "Sideways, the keyboard keeps to just over half the screen so the app stays visible. These change only " +
+                "the landscape keyboard.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+        )
         SectionTitle("Top bar tools")
         Text(
             "Pick up to 5 tools to show next to ✨ AI. Everything else is in the keyboard's ⋯ menu.",

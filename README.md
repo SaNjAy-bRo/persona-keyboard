@@ -20,7 +20,9 @@ and settings app on top, the same split Gboard and AOSP use. minSdk 26 (Android 
   far left to clear everything. An **Undo** chip restores it. Holding ⌫ accelerates to whole words.
 - Multi-touch rollover, slide-to-correct between keys, key preview bubbles, press animations
 - Touch-aware correction: a tap on the border between two keys is read either way, whichever makes a word
-- Landscape sized to leave the app room, with an optional split layout for two thumbs
+- Landscape keeps to just over half the screen (counting the system strip), with its own height and padding
+  settings and an optional split layout for two thumbs; key labels scale with key height, so large font or
+  display sizes never crowd them
 - Email/URL fields get `@`, `/` and `.com` keys; password fields disable suggestions, learning and AI
 
 **Emoji, GIFs, stickers**

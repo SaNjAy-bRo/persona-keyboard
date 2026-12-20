@@ -53,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -143,7 +144,11 @@ fun PersonaSettingsTheme(content: @Composable () -> Unit) {
         )
         onDispose { }
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = scheme) {
+        // A Surface gives every text and icon below it the right colour for the mode. Without one, text that sets no
+        // colour of its own is drawn black, unreadable on the dark background.
+        Surface(Modifier.fillMaxSize(), color = scheme.surface, contentColor = scheme.onSurface, content = content)
+    }
 }
 
 @Composable

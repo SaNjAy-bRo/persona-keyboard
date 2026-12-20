@@ -105,6 +105,15 @@ sealed interface KeyAction {
     data object CursorMoveEnd : KeyAction
 }
 
+/** Rows at least this tall (dp) show labels at full size; shorter ones scale them down, to no less than [MIN_FIT]. */
+private const val FULL_SIZE_ROW = 52f
+private const val MIN_FIT = 0.68f
+
+/** Rows shorter than this (dp) leave out the small corner hints. */
+private const val MIN_HINT_ROW = 33f
+
+private fun keyFit(rowDp: Float): Float = (rowDp / FULL_SIZE_ROW).coerceIn(MIN_FIT, 1f)
+
 private data class KeyGeo(val key: Key, val row: Int, val rect: Rect)
 
 private class PopupState(val keyIndex: Int, val options: List<String>, val rect: Rect, val perRow: Int, val cell: Size) {
@@ -218,7 +227,11 @@ fun KeyGrid(
                         .background(theme.popup, RoundedCornerShape(settings.keyCornerDp.dp + 2.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(label, color = theme.text, fontSize = 32.sp * settings.keyTextScale, fontWeight = FontWeight.Medium)
+                    Text(
+                        label, color = theme.text, maxLines = 1,
+                        fontSize = 32.sp * settings.keyTextScale * keyFit(g.rect.height / density.density),
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
             }
         }
@@ -637,7 +650,11 @@ private fun KeyCap(
         key.type == KeyType.ENTER -> theme.accentText
         else -> theme.text
     }
-    val textScale = settings.keyTextScale * settings.keyFont.sizeScale
+    // Labels follow the key's height: full size on normal rows, smaller on the short rows of landscape or a low
+    // keyboard, so a letter never crowds its key or its corner hint.
+    val fit = keyFit(geo.rect.height / density.density)
+    val textScale = settings.keyTextScale * settings.keyFont.sizeScale * fit
+    val iconSize = 24.dp * fit.coerceAtLeast(0.8f)
     val labelWeight = if (settings.boldLabels) FontWeight.SemiBold else FontWeight.Normal
     val showShadow = settings.keyShadows && style == KeyStyle.FILLED && key.type != KeyType.ENTER
     val showBorder = (settings.keyBorders && style != KeyStyle.MINIMAL) || (style == KeyStyle.OUTLINED && key.type != KeyType.ENTER)
@@ -662,27 +679,30 @@ private fun KeyCap(
             when (key.type) {
                 KeyType.CHAR -> {
                     val label = displayLabel(key, shift, Layer.LETTERS)
-                    val hint = key.hint.takeIf { settings.showKeyHints }
+                    // Corner hints need a little height; on very short rows they would collide with the letter.
+                    val hint = key.hint.takeIf { settings.showKeyHints && geo.rect.height / density.density >= MIN_HINT_ROW }
                     Text(
                         label, color = textColor,
                         fontSize = (if (label.length == 1) 23.sp else 16.sp) * textScale,
                         fontWeight = if (label.length == 1 && label[0].isDigit()) FontWeight.Medium else labelWeight,
+                        maxLines = 1, softWrap = false,
                         // Nudge the letter down so the corner hint never touches it.
-                        modifier = if (hint != null) Modifier.padding(top = 5.dp) else Modifier,
+                        modifier = if (hint != null) Modifier.padding(top = 5.dp * fit) else Modifier,
                     )
                     if (hint != null) {
+                        val hintSize = 9.sp * (settings.keyTextScale * settings.keyFont.sizeScale * fit.coerceAtLeast(0.85f))
                         Text(
-                            hint, color = theme.subText, fontSize = 9.sp * textScale, lineHeight = 10.sp,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 4.dp),
+                            hint, color = theme.subText, fontSize = hintSize, lineHeight = hintSize * 1.1f, maxLines = 1,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp * fit, end = 4.dp * fit),
                         )
                     }
                 }
                 KeyType.SPACE -> Text(
                     if (cursorMode) "◀   ▶" else if (key.label == "␣") "␣" else "English",
                     color = if (cursorMode) theme.accent else theme.subText,
-                    fontSize = 13.sp * textScale,
+                    fontSize = 13.sp * textScale, maxLines = 1,
                 )
-                KeyType.SHIFT -> ShiftIcon(shift, textColor)
+                KeyType.SHIFT -> ShiftIcon(shift, textColor, iconSize)
                 KeyType.DELETE -> {
                     val shake = remember { Animatable(0f) }
                     LaunchedEffect(deletePulse) {
@@ -690,15 +710,18 @@ private fun KeyCap(
                     }
                     Icon(
                         Icons.AutoMirrored.Outlined.Backspace, "Delete", tint = textColor,
-                        modifier = Modifier.size(24.dp).graphicsLayer {
+                        modifier = Modifier.size(iconSize).graphicsLayer {
                             translationX = -shake.value * 3.dp.toPx()
                             scaleX = 1f - shake.value * 0.1f; scaleY = scaleX
                         },
                     )
                 }
-                KeyType.ENTER -> Icon(enterIcon(enterAction, multiLine), "Enter", tint = textColor, modifier = Modifier.size(24.dp))
-                KeyType.EMOJI -> Icon(Icons.Outlined.EmojiEmotions, "Emoji", tint = textColor, modifier = Modifier.size(24.dp))
-                else -> Text(key.label, color = textColor, fontSize = 15.sp * textScale, fontWeight = if (settings.boldLabels) FontWeight.SemiBold else FontWeight.Medium)
+                KeyType.ENTER -> Icon(enterIcon(enterAction, multiLine), "Enter", tint = textColor, modifier = Modifier.size(iconSize))
+                KeyType.EMOJI -> Icon(Icons.Outlined.EmojiEmotions, "Emoji", tint = textColor, modifier = Modifier.size(iconSize))
+                else -> Text(
+                    key.label, color = textColor, fontSize = 15.sp * textScale, maxLines = 1, softWrap = false,
+                    fontWeight = if (settings.boldLabels) FontWeight.SemiBold else FontWeight.Medium,
+                )
             }
         }
     }
@@ -715,8 +738,8 @@ private fun enterIcon(action: Int, multiLine: Boolean): ImageVector = when {
 }
 
 @Composable
-private fun ShiftIcon(state: ShiftState, color: Color) {
-    Canvas(Modifier.size(24.dp)) {
+private fun ShiftIcon(state: ShiftState, color: Color, iconSize: Dp = 24.dp) {
+    Canvas(Modifier.size(iconSize)) {
         val w = size.width
         val h = size.height
         val bottom = if (state == ShiftState.LOCKED) h * 0.72f else h * 0.86f

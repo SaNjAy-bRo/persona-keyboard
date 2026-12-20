@@ -74,12 +74,23 @@ import com.persona.keyboard.layout.Layouts
 import com.persona.keyboard.theme.KeyboardTheme
 import com.persona.keyboard.theme.family
 import java.io.File
+import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 
 enum class SearchTarget { EMOJI, MEDIA }
+
+/** The largest system font size the keyboard follows; beyond it labels would not fit their keys. */
+private const val MAX_FONT_SCALE = 1.15f
 
 /** Layers that part in two in split mode; number pads stay whole. */
 private val SPLIT_LAYERS = setOf(Layer.LETTERS, Layer.SYMBOLS, Layer.SYMBOLS2)
@@ -90,34 +101,63 @@ object Dimens {
     val baseRow = 58.dp
     val landscapeRow = 46.dp
 
+    /** Rows never get shorter than this, whatever the screen: below it keys are too small to hit reliably. */
+    val minRow = 40.dp
+    val minLandscapeRow = 30.dp
+
+    /** Share of the whole screen height the keyboard may take, counting its bar, padding and the system strip. */
+    const val PORTRAIT_SHARE = 0.5f
+    const val LANDSCAPE_SHARE = 0.56f
+
     /** Height of the suggestion bar and panel headers for the current orientation. */
     val toolbar: Dp
         @Composable @ReadOnlyComposable get() = LocalKeyboardMetrics.current.toolbar
 }
 
-/** Heights for the current screen: the bar on top and the keys below it. */
+/** Heights for the current screen: the bar on top, the keys below it and the gap under the keys. */
 @Immutable
-data class KeyboardMetrics(val toolbar: Dp, val keys: Dp, val landscape: Boolean) {
+data class KeyboardMetrics(val toolbar: Dp, val keys: Dp, val landscape: Boolean, val bottomPadding: Dp = 0.dp) {
     val total: Dp get() = toolbar + keys
 }
 
 val LocalKeyboardMetrics = staticCompositionLocalOf { KeyboardMetrics(48.dp, Dimens.baseRow * 4, landscape = false) }
 
-fun keysHeight(s: KeyboardSettings, landscape: Boolean = false): Dp =
-    (if (landscape) Dimens.landscapeRow else Dimens.baseRow) * s.heightScale * (if (s.numberRow) 5 else 4) * (if (s.numberRow) 0.92f else 1f)
+private fun rowCount(s: KeyboardSettings) = if (s.numberRow) 5 else 4
+
+/** The height the keys would like, before the screen limits it. A number row makes every row a little shorter. */
+fun keysHeight(s: KeyboardSettings, landscape: Boolean = false): Dp {
+    val row = if (landscape) Dimens.landscapeRow * s.landscapeHeightScale else Dimens.baseRow * s.heightScale
+    return row * rowCount(s) * (if (s.numberRow) 0.92f else 1f)
+}
 
 /**
- * Fits the keyboard to the screen. It never takes much more than half the height, so the app behind it (or a small
- * floating window over a game) keeps room for its text box; otherwise the box can be covered or squeezed away and
- * typing goes nowhere.
+ * Fits the keyboard to the screen. [screenHeight] is the whole display, as the keyboard always spans it, even when
+ * the app is a small floating or split-screen window. Everything the keyboard covers counts against its share: the
+ * bar, the keys, the bottom gap and the system's own strip under it ([systemBottom]). That leaves the app behind
+ * room for its text box; otherwise the box can be covered or squeezed away and typing goes nowhere.
+ *
+ * Each row gets the height it wants, shrunk to fit the share but never below a size that is still easy to hit.
+ * On large screens (tablets, foldables) rows stop at the height they want instead of growing with the screen.
  */
-fun keyboardMetrics(s: KeyboardSettings, screenHeightDp: Int, landscape: Boolean): KeyboardMetrics {
+fun keyboardMetrics(s: KeyboardSettings, screenHeight: Dp, landscape: Boolean, systemBottom: Dp): KeyboardMetrics {
     val toolbar = if (landscape) 40.dp else 48.dp
-    val rows = if (s.numberRow) 5 else 4
+    val bottomPadding = (if (landscape) s.landscapeBottomPaddingDp else s.bottomPaddingDp).dp
+    val share = if (landscape) Dimens.LANDSCAPE_SHARE * s.landscapeHeightScale else Dimens.PORTRAIT_SHARE
     val wanted = keysHeight(s, landscape)
-    val room = screenHeightDp.dp * (if (landscape) 0.5f else 0.46f) - toolbar
-    val smallest = minOf(wanted, (if (landscape) 32.dp else 40.dp) * rows)
-    return KeyboardMetrics(toolbar, wanted.coerceAtMost(room).coerceAtLeast(smallest), landscape)
+    val room = screenHeight * share - toolbar - bottomPadding - systemBottom
+    val smallest = minOf(wanted, (if (landscape) Dimens.minLandscapeRow else Dimens.minRow) * rowCount(s))
+    return KeyboardMetrics(toolbar, wanted.coerceAtMost(room).coerceAtLeast(smallest), landscape, bottomPadding)
+}
+
+/** Height of the whole display in dp. The keyboard spans the display, not the app's window. */
+private fun displayHeight(context: Context): Dp {
+    val metrics = context.resources.displayMetrics
+    val px = if (Build.VERSION.SDK_INT >= 30) {
+        context.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds?.height() ?: metrics.heightPixels
+    } else {
+        metrics.heightPixels
+    }
+    return (px / metrics.density).dp
 }
 
 @Composable
@@ -132,13 +172,6 @@ fun KeyboardRoot(engine: KeyboardEngine, state: KeyboardState, ime: PersonaIME) 
     var searchQuery by remember { mutableStateOf("") }
     var mediaQuery by rememberSaveable { mutableStateOf("") }
 
-    val configuration = LocalConfiguration.current
-    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val metrics = remember(settings, configuration.screenHeightDp, landscape) {
-        keyboardMetrics(settings, configuration.screenHeightDp, landscape)
-    }
-    val keysH = metrics.keys
-    val totalH = metrics.total
 
     // A new showing of the keyboard always starts on the normal keys, never inside a stale search box.
     LaunchedEffect(state.session) { searchTarget = null }
@@ -159,6 +192,17 @@ fun KeyboardRoot(engine: KeyboardEngine, state: KeyboardState, ime: PersonaIME) 
     val density = LocalDensity.current
     val composeBottom = WindowInsets.navigationBars.union(WindowInsets.tappableElement).getBottom(density)
     val systemBottom = with(density) { maxOf(composeBottom, state.systemBottomInset).toDp() }
+
+    val configuration = LocalConfiguration.current
+    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val screenHeight = remember(configuration.screenHeightDp, configuration.screenWidthDp, configuration.densityDpi) {
+        displayHeight(context)
+    }
+    val metrics = remember(settings, screenHeight, landscape, systemBottom) {
+        keyboardMetrics(settings, screenHeight, landscape, systemBottom)
+    }
+    val keysH = metrics.keys
+    val totalH = metrics.total
 
     fun dispatch(a: KeyAction) {
         if (searchTarget != null) {
@@ -206,6 +250,9 @@ fun KeyboardRoot(engine: KeyboardEngine, state: KeyboardState, ime: PersonaIME) 
 
     CompositionLocalProvider(
         LocalKeyboardMetrics provides metrics,
+        // Keys have a fixed height, so a very large system font size would push labels out of them. Follow the
+        // system's font size only up to a point, as other keyboards do.
+        LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(MAX_FONT_SCALE)),
         LocalContentColor provides theme.text,
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = settings.keyFont.family),
     ) {
@@ -217,7 +264,13 @@ fun KeyboardRoot(engine: KeyboardEngine, state: KeyboardState, ime: PersonaIME) 
                 )
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = settings.backgroundDim)))
             }
-            Column(Modifier.fillMaxWidth().padding(bottom = systemBottom + settings.bottomPaddingDp.dp)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    // Keys stay clear of a camera cut-out or a side navigation bar; the background still fills there.
+                    .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
+                    .padding(bottom = systemBottom + metrics.bottomPadding),
+            ) {
                 val target = searchTarget
                 if (target != null) {
                     SearchKeyboard(

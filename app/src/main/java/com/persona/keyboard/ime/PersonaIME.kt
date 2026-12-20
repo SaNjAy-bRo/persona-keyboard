@@ -9,6 +9,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.View
+import android.view.WindowManager
 import androidx.core.view.WindowInsetsCompat
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -55,6 +56,20 @@ class PersonaIME : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         engine = KeyboardEngine(this, state, scope)
         feedback = Feedback(this)
         PersonaApp.instance.clipboard.startListening()
+        extendUnderCutout()
+    }
+
+    /**
+     * In landscape the camera cut-out sits at one end of the keyboard. Without this the window stops short of it and
+     * the app shows through there. The keys themselves stay clear of the cut-out (see KeyboardRoot). Set once, while
+     * the window is not shown yet: changing window attributes later makes it lay out again.
+     */
+    private fun extendUnderCutout() {
+        if (Build.VERSION.SDK_INT < 28) return
+        val w = window.window ?: return
+        val mode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        if (w.attributes.layoutInDisplayCutoutMode != mode) w.attributes = w.attributes.also { it.layoutInDisplayCutoutMode = mode }
     }
 
     private var inputView: View? = null
