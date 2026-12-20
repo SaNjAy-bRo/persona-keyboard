@@ -1,0 +1,20 @@
+[package]
+name = "persona_core"
+version = "1.5.0"
+edition = "2021"
+publish = false
+description = "Typing engine for Persona Keyboard: dictionary, autocorrect, prediction and learning"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = { version = "0.21", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+# Panics are caught at the JNI boundary so a bug can never crash the keyboard.
+panic = "unwind"

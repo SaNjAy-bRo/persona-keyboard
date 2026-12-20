@@ -414,6 +414,10 @@ fun LayoutScreen() {
             Divider()
             SettingSwitch("Emoji key", "Show 😀 next to the space bar", s.showEmojiKey) { v -> store.update { it.copy(showEmojiKey = v) } }
             Divider()
+            SettingSwitch("Split in landscape", "Letters part in two when the phone is sideways, one half per thumb", s.splitLandscape) { v ->
+                store.update { it.copy(splitLandscape = v) }
+            }
+            Divider()
             SettingSlider("Keyboard height", s.heightScale, 0.8f..1.4f, label = { "${(it * 100).toInt()}%" }) { v -> store.update { it.copy(heightScale = v) } }
             Divider()
             SettingSlider("Side padding", s.sidePaddingDp.toFloat(), 0f..16f, steps = 15, label = { "${it.toInt()} dp" }) { v -> store.update { it.copy(sidePaddingDp = v.toInt()) } }

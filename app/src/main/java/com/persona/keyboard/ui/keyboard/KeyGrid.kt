@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -88,7 +89,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 sealed interface KeyAction {
-    data class Text(val text: String) : KeyAction
+    /** [tapX]/[tapY]: where the key was touched, from its centre, as a fraction of its width/height (NaN if unknown). */
+    data class Text(val text: String, val tapX: Float = Float.NaN, val tapY: Float = Float.NaN) : KeyAction
     data object Space : KeyAction
     data object Enter : KeyAction
     data object Shift : KeyAction
@@ -125,6 +127,8 @@ fun KeyGrid(
     feedback: Feedback?,
     /** Changes each time the keyboard is shown; drops any touch left over from the previous time. */
     session: Int = 0,
+    /** Part the rows in two with a gap in the middle (landscape thumb typing). */
+    split: Boolean = false,
     modifier: Modifier = Modifier,
     /** How far above the grid previews may draw (the toolbar sits there). */
     overflowTop: Dp = 48.dp,
@@ -139,21 +143,26 @@ fun KeyGrid(
     BoxWithConstraints(modifier.fillMaxWidth().height(height)) {
         val widthPx = constraints.maxWidth.toFloat()
         val heightPx = constraints.maxHeight.toFloat()
-        val geometry = remember(rows, widthPx, heightPx) { layoutKeys(rows, widthPx, heightPx) }
-        val pressed = remember(geometry) { List(geometry.size) { mutableStateOf(false) } }
+        val gapFraction = if (split) SPLIT_GAP else 0f
+        val geometry = remember(rows, widthPx, heightPx, gapFraction) { layoutKeys(rows, widthPx, heightPx, widthPx * gapFraction) }
+        val pressed = remember(rows) { List(rows.sumOf { it.size }) { mutableStateOf(false) } }
         val preview = remember { mutableStateOf<Int?>(null) }
         val popup = remember { mutableStateOf<PopupState?>(null) }
         val cursorMode = remember { mutableStateOf(false) }
         val overflowPx = with(density) { overflowTop.toPx() }
 
-        val controller = remember(geometry, session) {
+        // One touch handler per showing of the keyboard. It places the keys itself from the size the touch layer
+        // really has, so neither a relayout (rotation, the window resizing) nor the extra measuring passes Android
+        // makes can move keys under a finger or drop a finger that is already down.
+        val controller = remember(session) {
             TouchController(
-                geometry = geometry, scope = scope, density = density.density, widthPx = widthPx,
+                rows = rows, gapFraction = gapFraction, scope = scope, density = density.density,
                 pressed = pressed, preview = preview, popup = popup, cursorMode = cursorMode,
                 settings = { latestSettings }, shift = { latestShift }, feedback = feedback,
                 emit = { latestAction(it) },
             )
         }
+        SideEffect { controller.update(rows, gapFraction, pressed) }
 
         geometry.forEachIndexed { i, g ->
             KeyCap(
@@ -172,6 +181,7 @@ fun KeyGrid(
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
+                                controller.resize(size.width.toFloat(), size.height.toFloat())
                                 for (change in event.changes) {
                                     val id = change.id.value
                                     when {
@@ -254,33 +264,65 @@ fun KeyGrid(
     }
 }
 
-private fun layoutKeys(rows: List<List<Key>>, width: Float, height: Float): List<KeyGeo> {
+/**
+ * Places the keys, each row centred. With a [gap], every row is parted at the key border nearest its middle
+ * ("qwert | yuiop"); a wide key across the middle, like the space bar, stretches over the gap instead.
+ */
+private fun layoutKeys(rows: List<List<Key>>, width: Float, height: Float, gap: Float = 0f): List<KeyGeo> {
     if (rows.isEmpty() || width <= 0f) return emptyList()
     val rowH = height / rows.size
     val maxUnits = rows.maxOf { r -> r.sumOf { it.width.toDouble() } }.toFloat()
-    val unit = width / maxUnits
+    val unit = (width - gap) / maxUnits
     val out = ArrayList<KeyGeo>()
     rows.forEachIndexed { r, row ->
         val units = row.sumOf { it.width.toDouble() }.toFloat()
-        var x = (width - units * unit) / 2f
+        val split = if (gap > 0f) splitPoint(row, units) else Float.MAX_VALUE
+        var x = (width - gap - units * unit) / 2f
+        var at = 0f
         row.forEach { key ->
-            val w = key.width * unit
+            val start = at
+            val end = at + key.width
+            var w = key.width * unit
+            when {
+                start < split - EPS && end > split + EPS -> w += gap // spans the middle
+                kotlin.math.abs(start - split) <= EPS -> x += gap
+            }
             out += KeyGeo(key, r, Rect(x, r * rowH, x + w, (r + 1) * rowH))
             x += w
+            at = end
         }
     }
     return out
+}
+
+private const val EPS = 0.001f
+/** Width of the middle gap in split mode, as a fraction of the keyboard's width. */
+private const val SPLIT_GAP = 0.2f
+private const val BOUNCE_MS = 35L
+
+/** Where a row parts: the key border nearest its middle, or the middle itself when a wide key sits across it. */
+private fun splitPoint(row: List<Key>, units: Float): Float {
+    val half = units / 2f
+    var at = 0f
+    var best = 0f
+    for (key in row) {
+        val end = at + key.width
+        if (at < half && end > half && key.width >= 2f) return half
+        if (kotlin.math.abs(end - half) < kotlin.math.abs(best - half) || (kotlin.math.abs(end - half) == kotlin.math.abs(best - half) && end > best)) best = end
+        at = end
+    }
+    return best
 }
 
 private fun displayLabel(key: Key, shift: ShiftState, layer: Layer): String =
     if (shift.isUpper && key.label.length == 1 && key.label[0].isLetter()) key.label.uppercase() else key.label
 
 private class TouchController(
-    private val geometry: List<KeyGeo>,
+    private var rows: List<List<Key>>,
+    private var gapFraction: Float,
     private val scope: CoroutineScope,
     private val density: Float,
-    private val widthPx: Float,
-    private val pressed: List<MutableState<Boolean>>,
+    private var pressed: List<MutableState<Boolean>>,
     private val preview: MutableState<Int?>,
     private val popup: MutableState<PopupState?>,
     private val cursorMode: MutableState<Boolean>,
@@ -300,7 +342,36 @@ private class TouchController(
     }
 
     private val touches = LinkedHashMap<Long, Touch>()
+
+    private var geometry: List<KeyGeo> = emptyList()
+    private var widthPx = 0f
+    private var heightPx = 0f
+
+    /** New keys (another layer or layout). Fingers already down keep their keys if the keys are the same. */
+    fun update(newRows: List<List<Key>>, newGapFraction: Float, newPressed: List<MutableState<Boolean>>) {
+        if (newRows == rows && newGapFraction == gapFraction && newPressed === pressed) return
+        if (newRows == rows) touches.values.forEach { t -> newPressed.getOrNull(t.index)?.value = pressed.getOrNull(t.index)?.value == true }
+        else cancelAll()
+        rows = newRows
+        gapFraction = newGapFraction
+        pressed = newPressed
+        relayout()
+    }
+
+    /** The touch layer's real size; keys are placed exactly as they are drawn. */
+    fun resize(width: Float, height: Float) {
+        if (width == widthPx && height == heightPx) return
+        widthPx = width
+        heightPx = height
+        relayout()
+    }
+
+    private fun relayout() {
+        geometry = layoutKeys(rows, widthPx, heightPx, widthPx * gapFraction)
+    }
     private var lastShiftTap = 0L
+    private var lastUpIndex = -1
+    private var lastUpTime = 0L
 
     private fun dp(v: Float) = v * density
 
@@ -322,6 +393,8 @@ private class TouchController(
 
     fun down(id: Long, pos: Offset) {
         val index = hit(pos) ?: return
+        // A second contact on the same key a few milliseconds after lifting is the screen registering one tap twice.
+        if (index == lastUpIndex && SystemClock.uptimeMillis() - lastUpTime < BOUNCE_MS && geometry[index].key.type == KeyType.CHAR) return
         // Rolling over to a new key commits the previous one immediately (fast two-thumb typing).
         touches.values.filter { it.mode == Mode.NORMAL && !it.consumed && geometry[it.index].key.type == KeyType.CHAR }
             .forEach { fire(it); it.consumed = true; release(it) }
@@ -429,11 +502,12 @@ private class TouchController(
                     updateSwipeDelete(t, pos, dx)
                 }
                 key.type == KeyType.CHAR && !t.consumed -> {
-                    // Slide to the neighbouring key if the finger clearly left the original one.
+                    // Slide to the neighbouring key only if the finger clearly left the original one: a thumb rolls a
+                    // few millimetres while pressing, and that must not change the letter.
                     val r = geometry[t.index].rect
-                    val outside = pos.x < r.left - dp(6f) || pos.x > r.right + dp(6f) ||
-                        pos.y < r.top - dp(10f) || pos.y > r.bottom + dp(10f)
-                    if (outside && sqrt(dx * dx + dy * dy) > dp(12f)) {
+                    val outside = pos.x < r.left - r.width * 0.3f || pos.x > r.right + r.width * 0.3f ||
+                        pos.y < r.top - r.height * 0.3f || pos.y > r.bottom + r.height * 0.3f
+                    if (outside && sqrt(dx * dx + dy * dy) > dp(18f)) {
                         val n = hit(pos)
                         if (n != null && n != t.index && geometry[n].key.type == KeyType.CHAR) {
                             pressed[t.index].value = false
@@ -467,6 +541,10 @@ private class TouchController(
     fun up(id: Long, cancelled: Boolean) {
         val t = touches.remove(id) ?: return
         release(t)
+        if (!cancelled) {
+            lastUpIndex = t.index
+            lastUpTime = SystemClock.uptimeMillis()
+        }
         when (t.mode) {
             Mode.POPUP -> {
                 val p = popup.value
@@ -489,7 +567,10 @@ private class TouchController(
     private fun fire(t: Touch) {
         val key = geometry[t.index].key
         when (key.type) {
-            KeyType.CHAR -> emit(KeyAction.Text(key.text))
+            KeyType.CHAR -> {
+                val r = geometry[t.index].rect
+                emit(KeyAction.Text(key.text, (t.origin.x - r.center.x) / r.width, (t.origin.y - r.center.y) / r.height))
+            }
             KeyType.SPACE -> emit(KeyAction.Space)
             KeyType.ENTER -> emit(KeyAction.Enter)
             KeyType.TO_SYMBOLS -> emit(KeyAction.SetLayer(Layer.SYMBOLS))

@@ -7,13 +7,16 @@ plugins {
 android {
     namespace = "com.persona.keyboard"
     compileSdk = 35
+    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "com.persona.keyboard"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
+        // The architectures the Rust engine is built for (phones, and emulators on x86_64).
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         buildConfigField("String", "UPDATE_URL", "\"https://github.com/SaNjAy-bRo/persona-keyboard/releases/latest/download/update.json\"")
     }
 
@@ -40,6 +43,48 @@ android {
     androidResources {
         noCompress += listOf("tsv")
     }
+    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("rustJniLibs"))
+    packaging {
+        jniLibs.useLegacyPackaging = false
+    }
+}
+
+// ---------- Rust typing engine (native/) ----------
+
+val nativeDir = rootProject.file("native")
+val cargo: String = listOf(System.getenv("CARGO"), "${System.getProperty("user.home")}/.cargo/bin/cargo")
+    .firstOrNull { it != null && File(it).canExecute() } ?: "cargo"
+val rustSources = fileTree(nativeDir) { include("src/**", "data/**", "Cargo.toml", "Cargo.lock") }
+
+/** Builds the engine for phones (arm64, armv7) and emulators (x86_64) into build/rustJniLibs. */
+val cargoAndroid by tasks.registering(Exec::class) {
+    val out = layout.buildDirectory.dir("rustJniLibs")
+    inputs.files(rustSources)
+    outputs.dir(out)
+    workingDir = nativeDir
+    doFirst {
+        environment("ANDROID_NDK_HOME", android.ndkDirectory.absolutePath)
+        environment("PATH", "${File(cargo).parent ?: ""}:${System.getenv("PATH")}")
+    }
+    commandLine(
+        cargo, "ndk", "-t", "arm64-v8a", "-t", "armeabi-v7a", "-t", "x86_64", "-P", "26",
+        "-o", out.get().asFile.absolutePath, "build", "--release",
+    )
+}
+
+/** Builds the engine for this computer, so unit tests run against the real Rust code. */
+val cargoHost by tasks.registering(Exec::class) {
+    inputs.files(rustSources)
+    outputs.dir(nativeDir.resolve("target/release"))
+    workingDir = nativeDir
+    environment("PATH", "${File(cargo).parent ?: ""}:${System.getenv("PATH")}")
+    commandLine(cargo, "build", "--release")
+}
+
+tasks.named("preBuild") { dependsOn(cargoAndroid) }
+tasks.withType<Test>().configureEach {
+    dependsOn(cargoHost)
+    systemProperty("java.library.path", nativeDir.resolve("target/release").absolutePath)
 }
 
 dependencies {

@@ -44,6 +44,8 @@ data class KeyboardSettings(
     // Layout
     val layoutId: String = "qwerty",
     val numberRow: Boolean = false,
+    /** In landscape, part the letters in two so each thumb reaches its half. */
+    val splitLandscape: Boolean = false,
     val heightScale: Float = 1f,
     val oneHand: OneHandMode = OneHandMode.OFF,
     val showEmojiKey: Boolean = true,
@@ -100,7 +102,7 @@ data class KeyboardSettings(
         put("keyTextScale", keyTextScale.toDouble())
         put("backgroundImage", backgroundImage ?: ""); put("backgroundDim", backgroundDim.toDouble())
         put("showKeyHints", showKeyHints); put("keyPopup", keyPopup)
-        put("layoutId", layoutId); put("numberRow", numberRow)
+        put("layoutId", layoutId); put("numberRow", numberRow); put("splitLandscape", splitLandscape)
         put("heightScale", heightScale.toDouble()); put("oneHand", oneHand.name)
         put("showEmojiKey", showEmojiKey); put("bottomPaddingDp", bottomPaddingDp)
         put("autocorrect", autocorrect); put("suggestions", suggestions)
@@ -161,6 +163,7 @@ data class KeyboardSettings(
                 keyPopup = b("keyPopup", d.keyPopup),
                 layoutId = s("layoutId", d.layoutId),
                 numberRow = b("numberRow", d.numberRow),
+                splitLandscape = b("splitLandscape", d.splitLandscape),
                 heightScale = f("heightScale", d.heightScale),
                 oneHand = runCatching { OneHandMode.valueOf(s("oneHand", d.oneHand.name)) }.getOrDefault(d.oneHand),
                 showEmojiKey = b("showEmojiKey", d.showEmojiKey),

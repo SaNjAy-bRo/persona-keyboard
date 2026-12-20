@@ -3,7 +3,8 @@
 An Android keyboard with offline autocorrect, the full Unicode emoji set, GIFs, stickers and a Gemini-powered
 AI button that rewrites or replies in four personalities.
 
-Native Kotlin + Jetpack Compose, minSdk 26 (Android 8.0), targetSdk 35.
+A Rust typing engine (dictionary, autocorrect, prediction, learning) with a Kotlin + Jetpack Compose keyboard
+and settings app on top, the same split Gboard and AOSP use. minSdk 26 (Android 8.0), targetSdk 35.
 
 ## Features
 
@@ -14,10 +15,12 @@ Native Kotlin + Jetpack Compose, minSdk 26 (Android 8.0), targetSdk 35.
 - Suggestions + completions, next-word predictions learned from your own typing, emoji suggestions (`fire → 🔥`)
 - Auto-capitalisation, double-space full stop, smart punctuation spacing after a picked suggestion
 - Long-press any key for accents and symbols (slide to choose); corner hints show what's there
-- Swipe the space bar to move the cursor; long-press space to switch keyboards
+- Swipe the space bar to move the cursor
 - Swipe left from ⌫ to select words (live highlight in the text field), release to delete; slide to the
   far left to clear everything. An **Undo** chip restores it. Holding ⌫ accelerates to whole words.
 - Multi-touch rollover, slide-to-correct between keys, key preview bubbles, press animations
+- Touch-aware correction: a tap on the border between two keys is read either way, whichever makes a word
+- Landscape sized to leave the app room, with an optional split layout for two thumbs
 - Email/URL fields get `@`, `/` and `.com` keys; password fields disable suggestions, learning and AI
 
 **Emoji, GIFs, stickers**
@@ -45,7 +48,15 @@ vibration and sound strength, long-press delay. A live preview updates as you ch
 
 ## Build & install
 
-Requirements: JDK 17, Android SDK 35.
+Requirements: JDK 17, Android SDK 35 with NDK 29.0.14206865, and Rust with the Android targets:
+
+```bash
+curl https://sh.rustup.rs -sSf | sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk
+```
+
+Gradle builds the Rust engine (`native/`) for phones and emulators before packaging.
 
 ```bash
 ./gradlew assembleRelease          # app/build/outputs/apk/release/app-release.apk
@@ -75,13 +86,15 @@ use requests to improve its products.
 app/src/main/java/com/persona/keyboard/
   ime/          PersonaIME (InputMethodService + Compose host), KeyboardEngine (all text logic), state
   ui/keyboard/  KeyGrid (keys + touch), toolbar, emoji / GIF / clipboard / AI panels
-  dictionary/   word list, autocorrect (weighted Damerau-Levenshtein), learning
+  dictionary/   Kotlin handle on the Rust engine (NativeCore, JNI)
+native/         Rust engine: word list, touch-aware autocorrect (weighted Damerau-Levenshtein), prediction, learning
   emoji/ media/ clipboard/ ai/   data sources
   settings/     settings app (Compose)
 tools/gen_assets.py   regenerates app/src/main/assets from Unicode, CLDR and word-frequency data
 ```
 
-Run the autocorrect tests with `./gradlew testDebugUnitTest`.
+Run the tests with `./gradlew testDebugUnitTest` (Kotlin, against the real Rust engine) and
+`cargo test` in `native/`.
 
 ## Regenerating assets
 

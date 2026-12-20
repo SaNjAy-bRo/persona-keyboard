@@ -147,7 +147,4 @@ object Layouts {
             add(Key(KeyType.ENTER, width = 1.5f))
         }
     }
-
-    /** Neighbouring keys on QWERTY, used by autocorrect to make "fat finger" typos cheap. */
-    val qwertyRows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
 }

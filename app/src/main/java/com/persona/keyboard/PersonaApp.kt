@@ -15,11 +15,14 @@ import com.persona.keyboard.core.SecureStore
 import com.persona.keyboard.core.SettingsStore
 import com.persona.keyboard.dictionary.Dictionary
 import com.persona.keyboard.emoji.EmojiRepository
+import com.persona.keyboard.layout.Layouts
 import com.persona.keyboard.media.MediaRepository
 import com.persona.keyboard.update.Updater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class PersonaApp : Application(), ImageLoaderFactory {
@@ -55,7 +58,13 @@ class PersonaApp : Application(), ImageLoaderFactory {
             rating = { settings.value.contentRating },
         )
         gemini = GeminiClient { secure.get(SecureStore.GEMINI) }
-        appScope.launch { dictionary.load() }
+        appScope.launch {
+            dictionary.load()
+            // Touch correction follows the letter layout in use (QWERTY, AZERTY, …).
+            settings.flow.map { it.layoutId }.distinctUntilChanged().collect { id ->
+                dictionary.setLayout((Layouts.letterLayouts.firstOrNull { it.id == id } ?: Layouts.letterLayouts.first()).rows)
+            }
+        }
         appScope.launch { emoji.load() }
         Updater.schedule(this)
         // Also look for an update when the app starts, at most every few hours.

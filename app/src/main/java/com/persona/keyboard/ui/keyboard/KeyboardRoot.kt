@@ -74,17 +74,51 @@ import com.persona.keyboard.layout.Layouts
 import com.persona.keyboard.theme.KeyboardTheme
 import com.persona.keyboard.theme.family
 import java.io.File
+import android.content.res.Configuration
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 
 enum class SearchTarget { EMOJI, MEDIA }
 
+/** Layers that part in two in split mode; number pads stay whole. */
+private val SPLIT_LAYERS = setOf(Layer.LETTERS, Layer.SYMBOLS, Layer.SYMBOLS2)
+
 object Dimens {
     // Sized after the most-used keyboards: a 48 dp bar and ~51 dp tall keys (58 dp rows minus the gap),
-    // comfortably above the 48 dp minimum touch target.
-    val toolbar = 48.dp
+    // comfortably above the 48 dp minimum touch target. Landscape uses shorter rows, as screen height is scarce.
     val baseRow = 58.dp
+    val landscapeRow = 46.dp
+
+    /** Height of the suggestion bar and panel headers for the current orientation. */
+    val toolbar: Dp
+        @Composable @ReadOnlyComposable get() = LocalKeyboardMetrics.current.toolbar
 }
 
-fun keysHeight(s: KeyboardSettings): Dp = Dimens.baseRow * s.heightScale * (if (s.numberRow) 5 else 4) * (if (s.numberRow) 0.92f else 1f)
+/** Heights for the current screen: the bar on top and the keys below it. */
+@Immutable
+data class KeyboardMetrics(val toolbar: Dp, val keys: Dp, val landscape: Boolean) {
+    val total: Dp get() = toolbar + keys
+}
+
+val LocalKeyboardMetrics = staticCompositionLocalOf { KeyboardMetrics(48.dp, Dimens.baseRow * 4, landscape = false) }
+
+fun keysHeight(s: KeyboardSettings, landscape: Boolean = false): Dp =
+    (if (landscape) Dimens.landscapeRow else Dimens.baseRow) * s.heightScale * (if (s.numberRow) 5 else 4) * (if (s.numberRow) 0.92f else 1f)
+
+/**
+ * Fits the keyboard to the screen. It never takes much more than half the height, so the app behind it (or a small
+ * floating window over a game) keeps room for its text box; otherwise the box can be covered or squeezed away and
+ * typing goes nowhere.
+ */
+fun keyboardMetrics(s: KeyboardSettings, screenHeightDp: Int, landscape: Boolean): KeyboardMetrics {
+    val toolbar = if (landscape) 40.dp else 48.dp
+    val rows = if (s.numberRow) 5 else 4
+    val wanted = keysHeight(s, landscape)
+    val room = screenHeightDp.dp * (if (landscape) 0.5f else 0.46f) - toolbar
+    val smallest = minOf(wanted, (if (landscape) 32.dp else 40.dp) * rows)
+    return KeyboardMetrics(toolbar, wanted.coerceAtMost(room).coerceAtLeast(smallest), landscape)
+}
 
 @Composable
 fun KeyboardRoot(engine: KeyboardEngine, state: KeyboardState, ime: PersonaIME) {
@@ -98,19 +132,28 @@ fun KeyboardRoot(engine: KeyboardEngine, state: KeyboardState, ime: PersonaIME) 
     var searchQuery by remember { mutableStateOf("") }
     var mediaQuery by rememberSaveable { mutableStateOf("") }
 
-    val keysH = keysHeight(settings)
-    val totalH = Dimens.toolbar + keysH
+    val configuration = LocalConfiguration.current
+    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val metrics = remember(settings, configuration.screenHeightDp, landscape) {
+        keyboardMetrics(settings, configuration.screenHeightDp, landscape)
+    }
+    val keysH = metrics.keys
+    val totalH = metrics.total
 
     // A new showing of the keyboard always starts on the normal keys, never inside a stale search box.
     LaunchedEffect(state.session) { searchTarget = null }
 
     // Colour the system's navigation strip under the keyboard to match it, with icons that stay readable.
+    // Only when the colours change: re-applying window attributes makes the window lay out again, which in
+    // landscape (next to a camera cut-out) can resize it back and forth and lose taps.
     val imeWindow = ime.window.window
-    SideEffect {
+    val navColor = (theme.gradient?.last() ?: theme.background).toArgb()
+    LaunchedEffect(imeWindow, navColor, theme.isDark) {
         imeWindow?.let { w ->
             @Suppress("DEPRECATION")
-            w.navigationBarColor = (theme.gradient?.last() ?: theme.background).toArgb()
-            WindowCompat.getInsetsController(w, w.decorView).isAppearanceLightNavigationBars = !theme.isDark
+            if (w.navigationBarColor != navColor) w.navigationBarColor = navColor
+            val controller = WindowCompat.getInsetsController(w, w.decorView)
+            if (controller.isAppearanceLightNavigationBars == theme.isDark) controller.isAppearanceLightNavigationBars = !theme.isDark
         }
     }
     val density = LocalDensity.current
@@ -140,7 +183,7 @@ fun KeyboardRoot(engine: KeyboardEngine, state: KeyboardState, ime: PersonaIME) 
             return
         }
         when (a) {
-            is KeyAction.Text -> engine.onText(a.text)
+            is KeyAction.Text -> engine.onText(a.text, a.tapX, a.tapY)
             KeyAction.Space -> engine.onSpace()
             KeyAction.Enter -> engine.onEnter()
             KeyAction.Shift -> engine.onShift()
@@ -162,6 +205,7 @@ fun KeyboardRoot(engine: KeyboardEngine, state: KeyboardState, ime: PersonaIME) 
     }
 
     CompositionLocalProvider(
+        LocalKeyboardMetrics provides metrics,
         LocalContentColor provides theme.text,
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = settings.keyFont.family),
     ) {
@@ -253,6 +297,7 @@ private fun MainKeys(
             swipeDeleteActive = state.swipeDeleteActive, deletePulse = state.deletePulse,
             translucentKeys = settings.backgroundImage != null, feedback = ime.feedback,
             session = state.session, modifier = m, onAction = onAction,
+            split = LocalKeyboardMetrics.current.landscape && settings.splitLandscape && state.layer in SPLIT_LAYERS,
         )
     }
     val oneHand = settings.oneHand
@@ -343,6 +388,7 @@ private fun SearchKeyboard(
             enterAction = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH, multiLine = false,
             height = if (settings.numberRow) keysH * 0.8f else keysH, swipeDeleteActive = false,
             deletePulse = 0, translucentKeys = settings.backgroundImage != null, feedback = ime.feedback,
+            split = LocalKeyboardMetrics.current.landscape && settings.splitLandscape,
             onAction = onAction,
         )
     }

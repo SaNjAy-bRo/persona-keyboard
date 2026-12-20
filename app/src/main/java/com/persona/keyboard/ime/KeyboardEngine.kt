@@ -41,6 +41,8 @@ class KeyboardEngine(
     private val editorInfo: EditorInfo? get() = ime.currentInputEditorInfo
 
     private val composing = StringBuilder()
+    /** Where each character of [composing] was touched: an x/y pair per character, NaN when not from a key tap. */
+    private val taps = ArrayList<Float>()
     private var previousWord: String? = null
     private var suggestJob: Job? = null
     private var undoJob: Job? = null
@@ -50,6 +52,8 @@ class KeyboardEngine(
     private var lastCommitMidSentence = false
     /** The word being composed was capitalised with Shift by the user (likely a name), not by auto-caps. */
     private var composingManualCap = false
+    /** The word's capital came from auto-capitalisation (sentence start, or a field that capitalises every word). */
+    private var composingAutoCap = false
     /** A word picked up again at the cursor; it is only autocorrected if the user changes it. */
     private var resumedWord: String? = null
     private var targetJob: Job? = null
@@ -69,6 +73,7 @@ class KeyboardEngine(
 
     fun onStartInput(info: EditorInfo, restarting: Boolean) {
         composing.clear()
+        taps.clear()
         state.composing = ""
         lastAutocorrect = null
         autoSpace = false
@@ -155,7 +160,7 @@ class KeyboardEngine(
 
     // ---------- typing ----------
 
-    fun onText(text: String) {
+    fun onText(text: String, tapX: Float = Float.NaN, tapY: Float = Float.NaN) {
         val ic = ic ?: return
         markEdit()
         undoClear()
@@ -168,8 +173,10 @@ class KeyboardEngine(
                     resetAutocorrectMemory()
                     clearCorrectionTarget()
                     composingManualCap = (state.shift == ShiftState.ON || state.shift == ShiftState.LOCKED) && ch.isLetter()
+                    composingAutoCap = state.shift == ShiftState.AUTO && ch.isLetter()
                 }
                 composing.append(ch)
+                taps.add(tapX); taps.add(tapY)
                 ic.setComposingText(composing, 1)
                 state.composing = composing.toString()
                 autoSpace = false
@@ -284,6 +291,7 @@ class KeyboardEngine(
                     ic.beginBatchEdit()
                     ic.deleteSurroundingText(expected.length, 0)
                     composing.clear().append(typed)
+                    resetTaps()
                     ic.setComposingText(composing, 1)
                     ic.endBatchEdit()
                     state.composing = typed
@@ -301,6 +309,7 @@ class KeyboardEngine(
         if (composing.isNotEmpty() && repeatCount < WORD_DELETE_AFTER) {
             val cut = Character.offsetByCodePoints(composing, composing.length, -1)
             composing.setLength(cut)
+            while (taps.size > cut * 2) taps.removeAt(taps.size - 1)
             if (composing.isEmpty()) {
                 ic.commitText("", 1)
                 resetComposing()
@@ -450,7 +459,7 @@ class KeyboardEngine(
             ic.commitText(word, 1)
             if (word == typed) {
                 val wasKnown = dictionary.isKnown(typed)
-                dictionary.addWord(typed, midSentence = previousWord != null)
+                dictionary.addWord(typed, midSentence = composingManualCap || (previousWord != null && !composingAutoCap))
                 scheduleSave()
                 if (!wasKnown && learningEnabled) showToast("Added “$typed” to your dictionary")
             }
@@ -519,13 +528,15 @@ class KeyboardEngine(
         val typed = composing.toString()
         val corrected = if (applyAutocorrect && typed != resumedWord) {
             // Suggestions are computed in the background; if they're for an older prefix, compute now (~3 ms).
-            val s = state.suggestions.takeIf { it.typed == typed } ?: dictionary.suggest(typed, true, composingManualCap)
+            val s = state.suggestions.takeIf { it.typed == typed } ?: dictionary.suggest(typed, true, composingManualCap, tapArray())
             s.autocorrect
         } else null
         val word = corrected ?: typed
         ic.commitText(word, 1)
         lastAutocorrect = if (corrected != null && corrected != typed) Triple(typed, corrected, separator) else null
-        lastCommitMidSentence = previousWord != null || composingManualCap
+        // Only a capital the user chose says how a word is written ("Rohan"); one added by auto-capitalisation
+        // (e.g. a name or company field that capitalises every word) says nothing.
+        lastCommitMidSentence = composingManualCap || (previousWord != null && !composingAutoCap)
         // A word picked up again and left as it was has already been counted.
         if (learningEnabled && settings.learnWords && typed != resumedWord) learn(word, previousWord, lastCommitMidSentence)
         previousWord = word
@@ -534,8 +545,10 @@ class KeyboardEngine(
 
     private fun resetComposing() {
         composingManualCap = false
+        composingAutoCap = false
         resumedWord = null
         composing.clear()
+        taps.clear()
         state.composing = ""
         suggestJob?.cancel()
         state.suggestions = Suggestions.EMPTY
@@ -544,6 +557,14 @@ class KeyboardEngine(
 
     private fun resetAutocorrectMemory() { lastAutocorrect = null }
 
+    /** The composing word was set as a whole (picked up again, or an undone correction): positions are unknown. */
+    private fun resetTaps() {
+        taps.clear()
+        repeat(composing.length * 2) { taps.add(Float.NaN) }
+    }
+
+    private fun tapArray(): FloatArray? = if (taps.size == composing.length * 2) taps.toFloatArray() else null
+
     private fun updateSuggestions() {
         val typed = composing.toString()
         suggestJob?.cancel()
@@ -551,9 +572,10 @@ class KeyboardEngine(
         val allowCorrection = settings.autocorrect && state.field == FieldKind.TEXT
         val showEmoji = settings.emojiSuggestions
         val manualCap = composingManualCap
+        val touched = tapArray()
         suggestJob = scope.launch {
             val (result, emoji) = withContext(Dispatchers.Default) {
-                dictionary.suggest(typed, allowCorrection, manualCap) to
+                dictionary.suggest(typed, allowCorrection, manualCap, touched) to
                     (if (showEmoji) app.emoji.forWord(typed) else emptyList())
             }
             if (composing.toString() == typed) {
@@ -585,6 +607,7 @@ class KeyboardEngine(
         val cursor = cursorPosition(ic)
         ic.setComposingRegion(cursor - word.length, cursor)
         composing.clear().append(word)
+        resetTaps()
         resumedWord = word
         state.composing = word
         updateSuggestions()
