@@ -1,5 +1,11 @@
 package com.persona.keyboard.settings
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.content.Context
+import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -199,7 +205,9 @@ private fun HomeScreen(open: (Screen) -> Unit) {
     val imm = remember { context.getSystemService(InputMethodManager::class.java) }
     var enabled by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(false) }
+    var notices by remember { mutableStateOf(true) }
     fun refresh() {
+        notices = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
         enabled = imm.enabledInputMethodList.any { it.packageName == context.packageName }
         selected = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
             ?.startsWith(context.packageName) == true
@@ -216,6 +224,17 @@ private fun HomeScreen(open: (Screen) -> Unit) {
         val l = android.view.ViewTreeObserver.OnWindowFocusChangeListener { if (it) refresh() }
         view.viewTreeObserver.addOnWindowFocusChangeListener(l)
         onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(l) }
+    }
+
+    // Update notices need the notification permission on Android 13+. Ask once, on the first visit after the keyboard
+    // is set up (asking during setup would stack two system screens); after that a card offers it.
+    val prefs = remember { context.getSharedPreferences("update", Context.MODE_PRIVATE) }
+    val askNotices = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+    LaunchedEffect(enabled, selected) {
+        if (Build.VERSION.SDK_INT >= 33 && enabled && selected && !notices && !prefs.getBoolean(ASKED_NOTICES, false)) {
+            prefs.edit().putBoolean(ASKED_NOTICES, true).apply()
+            askNotices.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
@@ -252,6 +271,31 @@ private fun HomeScreen(open: (Screen) -> Unit) {
             }
         }
 
+        if (enabled && selected && !notices) {
+            SettingsCard {
+                SettingRow(
+                    "Update notices are off",
+                    "Turn them on to hear when a new version is ready or installed",
+                    Icons.Outlined.NotificationsOff,
+                ) {
+                    val activity = context as? ComponentActivity
+                    val canAsk = Build.VERSION.SDK_INT >= 33 && (
+                        !prefs.getBoolean(ASKED_NOTICES, false) ||
+                            activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
+                        )
+                    if (canAsk) {
+                        prefs.edit().putBoolean(ASKED_NOTICES, true).apply()
+                        askNotices.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        // Android won't ask again once declined twice, so open the app's notification settings.
+                        context.startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                        )
+                    }
+                }
+            }
+        }
+
         SectionTitle("Try it")
         var test by rememberSaveable { mutableStateOf("") }
         OutlinedTextField(
@@ -280,6 +324,8 @@ private fun HomeScreen(open: (Screen) -> Unit) {
         Spacer(Modifier.height(24.dp))
     }
 }
+
+private const val ASKED_NOTICES = "askedNotices"
 
 @Composable
 private fun SetupStep(n: Int, title: String, subtitle: String, done: Boolean, enabledStep: Boolean = true, onClick: () -> Unit) {

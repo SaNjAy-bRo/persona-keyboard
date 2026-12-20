@@ -67,6 +67,7 @@ class PersonaApp : Application(), ImageLoaderFactory {
         }
         appScope.launch { emoji.load() }
         Updater.schedule(this)
+        Updater.announceIfUpdated(this)
         // Also look for an update when the app starts, at most every few hours.
         appScope.launch {
             val prefs = getSharedPreferences("update", MODE_PRIVATE)

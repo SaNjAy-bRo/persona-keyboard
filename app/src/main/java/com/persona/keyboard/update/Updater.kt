@@ -37,7 +37,7 @@ sealed interface UpdateState {
     data object UpToDate : UpdateState
     data class Downloading(val version: String, val percent: Int) : UpdateState
     /** Downloaded and verified; waiting for permission, for the keyboard to close, or for the user to confirm. */
-    data class Ready(val version: String, val needsPermission: Boolean) : UpdateState
+    data class Ready(val version: String, val needsPermission: Boolean, val notes: String = "") : UpdateState
     data class Installing(val version: String) : UpdateState
     data class Failed(val message: String) : UpdateState
 }
@@ -56,11 +56,17 @@ object Updater {
 
     private val lock = Mutex()
     private const val JOB_ID = 4101
-    private const val CHANNEL = "updates"
+    /** Replaces the old silent "updates" channel: a channel's importance can't be raised once it exists. */
+    private const val CHANNEL = "app_updates"
+    private const val OLD_CHANNEL = "updates"
     private const val NOTIFICATION = 4102
     const val ACTION_STATUS = "com.persona.keyboard.UPDATE_STATUS"
+    private const val PREFS = "update"
+    private const val SEEN_VERSION = "seenVersion"
+    private const val READY_NOTICE = "readyNotice"
+    private const val MAX_NOTES = 600
 
-    private data class Release(val code: Int, val name: String, val url: String, val sha256: String)
+    private data class Release(val code: Int, val name: String, val url: String, val sha256: String, val notes: String)
 
     private fun apkFile(context: Context) = File(context.cacheDir, "update/persona-update.apk")
 
@@ -81,7 +87,7 @@ object Updater {
                 return
             }
             withContext(Dispatchers.IO) { download(app, release) }
-            state.value = UpdateState.Ready(release.name, !canInstall(app))
+            state.value = UpdateState.Ready(release.name, !canInstall(app), release.notes)
             install(app, manual)
         } catch (e: Exception) {
             state.value = UpdateState.Failed(
@@ -99,7 +105,10 @@ object Updater {
         val json = JSONObject(open(BuildConfig.UPDATE_URL).use { it.inputStream.bufferedReader().readText() })
         val url = json.getString("url")
         require(url.startsWith("https://")) { "Update feed is not secure" }
-        return Release(json.getInt("versionCode"), json.optString("versionName", "new version"), url, json.getString("sha256").lowercase())
+        return Release(
+            json.getInt("versionCode"), json.optString("versionName", "new version"), url, json.getString("sha256").lowercase(),
+            json.optString("notes", "").take(MAX_NOTES),
+        )
     }
 
     private class Connection(val conn: HttpURLConnection) : AutoCloseable {
@@ -186,10 +195,25 @@ object Updater {
         if (!file.exists()) { state.value = UpdateState.Idle; return }
         if (!canInstall(app)) {
             state.value = ready.copy(needsPermission = true)
-            if (!manual) notify(app, "Update ${ready.version} is ready", "Tap to allow Persona to install its updates.", settingsIntent(app))
+            if (!manual) notify(
+                app, "Persona Keyboard ${ready.version} is ready", "Tap to allow Persona to install its updates.",
+                settingsIntent(app), ready.notes,
+            )
             return
         }
-        if (!manual && keyboardVisible) return
+        if (!manual && keyboardVisible) {
+            // Installing restarts the keyboard, so it waits until the keyboard has been closed for a while. Say so
+            // once per version, so the person knows what is coming.
+            val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getString(READY_NOTICE, null) != ready.version) {
+                prefs.edit().putString(READY_NOTICE, ready.version).apply()
+                notify(
+                    app, "Persona Keyboard ${ready.version} is ready",
+                    "It installs by itself a couple of minutes after you close the keyboard.", settingsIntent(app), ready.notes,
+                )
+            }
+            return
+        }
         state.value = UpdateState.Installing(ready.version)
         try {
             val installer = app.packageManager.packageInstaller
@@ -222,9 +246,10 @@ object Updater {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                state.value = UpdateState.Ready(version, needsPermission = false)
+                val notes = (state.value as? UpdateState.Ready)?.notes.orEmpty()
+                state.value = UpdateState.Ready(version, needsPermission = false, notes = notes)
                 if (MainActivity.isResumed) runCatching { context.startActivity(confirm) }
-                else notify(context, "Update $version is ready", "Tap to install.", confirm)
+                else notify(context, "Persona Keyboard $version is ready", "Tap to install.", confirm, notes)
             }
             PackageInstaller.STATUS_SUCCESS -> {
                 apkFile(context).delete()
@@ -242,21 +267,54 @@ object Updater {
     private fun settingsIntent(context: Context) =
         Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_SCREEN, "updates").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    private fun notify(context: Context, title: String, text: String, open: Intent) {
-        val nm = context.getSystemService(NotificationManager::class.java)
+    /**
+     * Posts the one update notice (a newer one replaces it). [notes] is what changed, shown when the notice is expanded.
+     * Without the notification permission (Android 13+) nothing shows; the Updates screen still tells the same story.
+     */
+    private fun notify(context: Context, title: String, text: String, open: Intent, notes: String = "") {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
         if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "App updates", NotificationManager.IMPORTANCE_LOW))
+            runCatching { nm.deleteNotificationChannel(OLD_CHANNEL) }
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "App updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "When a new version is ready or has been installed"
+                },
+            )
         }
         val tap = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         @Suppress("DEPRECATION")
         val builder = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(context, CHANNEL) else android.app.Notification.Builder(context)
+        val long = if (notes.isBlank()) text else "$text\n\n$notes"
         runCatching {
             nm.notify(
                 NOTIFICATION,
                 builder.setSmallIcon(R.drawable.ic_update).setContentTitle(title).setContentText(text)
+                    .setStyle(android.app.Notification.BigTextStyle().bigText(long))
                     .setContentIntent(tap).setAutoCancel(true).build(),
             )
         }
+    }
+
+    /**
+     * After the app has been updated (by itself or by hand), says so once, with what changed in this version. Runs
+     * when the app starts again after the update, which [UpdateReceiver] makes happen straight away. A fresh install
+     * says nothing.
+     */
+    @Synchronized
+    fun announceIfUpdated(context: Context) {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val seen = prefs.getInt(SEEN_VERSION, -1)
+        if (seen >= BuildConfig.VERSION_CODE) return
+        prefs.edit().putInt(SEEN_VERSION, BuildConfig.VERSION_CODE).remove(READY_NOTICE).apply()
+        val updated = seen >= 0 || runCatching {
+            // Versions before 1.5.2 kept no record, so tell an update from a fresh install by its install times.
+            val info = app.packageManager.getPackageInfo(app.packageName, 0)
+            info.lastUpdateTime > info.firstInstallTime
+        }.getOrDefault(false)
+        if (updated) notify(
+            app, "Persona Keyboard updated to ${BuildConfig.VERSION_NAME}", WhatsNew.SUMMARY, settingsIntent(app), WhatsNew.DETAILS,
+        )
     }
 
     /** Schedules (or cancels) the background check to match the user's settings. */
@@ -288,7 +346,11 @@ object Updater {
 
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Updater.ACTION_STATUS) Updater.onInstallStatus(context, intent)
+        when (intent.action) {
+            Updater.ACTION_STATUS -> Updater.onInstallStatus(context, intent)
+            // Sent to the new version right after an update: start up and say what changed.
+            Intent.ACTION_MY_PACKAGE_REPLACED -> Updater.announceIfUpdated(context)
+        }
     }
 }
 

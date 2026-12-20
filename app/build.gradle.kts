@@ -13,8 +13,8 @@ android {
         applicationId = "com.persona.keyboard"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.5.1"
+        versionCode = 8
+        versionName = "1.5.2"
         // The architectures the Rust engine is built for (phones, and emulators on x86_64).
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         buildConfigField("String", "UPDATE_URL", "\"https://github.com/SaNjAy-bRo/persona-keyboard/releases/latest/download/update.json\"")

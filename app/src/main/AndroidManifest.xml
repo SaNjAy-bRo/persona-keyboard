@@ -44,7 +44,11 @@
                 android:resource="@xml/method" />
         </service>
 
-        <receiver android:name=".update.UpdateReceiver" android:exported="false" />
+        <receiver android:name=".update.UpdateReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".update.UpdateJobService"
             android:exported="false"

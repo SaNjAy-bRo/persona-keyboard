@@ -120,10 +120,15 @@ python3 tools/gen_words.py words_alpha.txt codespell.txt wiki_typos.txt \
 ## Updates
 
 The app updates itself from this repository's GitHub releases. Each release carries the APK and an `update.json`
-(`versionCode`, `versionName`, `url`, `sha256`). The app checks the feed in the background (Settings → Updates),
+(`versionCode`, `versionName`, `url`, `sha256`, and optional `notes`: a few lines on what changed, shown in the
+"update ready" notice). The app checks the feed in the background every few hours (Settings → Updates),
 verifies the download's hash, package name and signing certificate, then installs it: silently on Android 12+
 once "Install unknown apps" is allowed for Persona, with a confirmation on older versions.
 Every release must be signed with the same key as the installed app.
+
+A notice tells the person when an update is ready and again once it is installed. The installed notice shows
+`update/WhatsNew.kt`, which is part of the app so it works whichever version the phone updated from: rewrite it
+for every release. The notices need the notification permission, which the app asks for once after setup.
 
 ## Credits
 
